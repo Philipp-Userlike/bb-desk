@@ -205,6 +205,11 @@ export async function readServices(files: string[]): Promise<ServiceView[]> {
       }
     }),
   );
+  // A key of a service Desk doesn't know: named after it, so nothing the user pays for is left out silently.
+  for (const k of keys.keys()) {
+    const n = /^([A-Z0-9_]+)_API_KEY$/.exec(k)?.[1];
+    if (n && !SERVICES.some((s) => s.vars.test(k))) silent.push(n.split("_").map((w) => w[0]! + w.slice(1).toLowerCase()).join(" "));
+  }
   const none: ServiceView[] = silent.length ? [{ name: silent.join(", "), lines: ["can't be asked what was used"], at: Date.now(), error: null }] : [];
   return [...views.filter((v): v is ServiceView => !!v), ...none, ...bad];
 }

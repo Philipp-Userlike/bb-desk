@@ -82,6 +82,9 @@ In bb's settings, under Desk:
 - more folders for Knowledge: skills, scripts of scheduled jobs, projects with rules of their own
 - model, effort and permissions for the chats agents start for a new task (empty: bb's defaults)
 - a folder with building blocks of your own for the cards agents draw
+- your own words for your agents: a Markdown file whose text they get after Desk's own, for example how you use Desk and how you like your cards
+- which chats Knowledge leaves out (a test copy's, say), and private names it hides besides keys and passwords
+- the task whose chat hears about problems of the voice app, if you use it
 - how many days a chat stays in the list "Recent" after you last wrote in it or it had something for you
 
 A note can also be an HTML page with drawings, buttons and scripts: put `name.html` beside the note and `page: name.html` between the `---` lines at its top. The page runs in a sandbox, without the internet.
@@ -130,6 +133,8 @@ npm run typecheck
 npm test
 bb plugin build .     # writes dist/, which bb installs from: commit it too
 ```
+
+Nothing personal goes into this repo: it belongs in the settings, in the file with your own words, or in a skill of your own (one with the same name as Desk's replaces it).
 
 [CHECKS.md](CHECKS.md) is what every change is checked against. Try changes on a second bb with its own data folder and ports, not on the one you use.
 

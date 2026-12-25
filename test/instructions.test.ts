@@ -55,6 +55,11 @@ it("hides keys, passwords and private addresses, and leaves ordinary text alone"
   ] as const) expect(mask(t), t).not.toContain(secret);
   for (const t of ["No passwords, keys or tokens, only where they are kept.", "read the token from $TOKEN", "/root/.claude/projects/-root--bb-machines-Ab1/memory/x.md", "bb thread tell thr_abc123", "https://claude.ai/artifact/6AbCdEfGh1", "8f14e45fceea167a5a36dedd4bea2543", "secret: kept in the browser"]) expect(mask(t)).toBe(t);
 });
+it("hides the private names from the settings, and only those", () => {
+  expect(mask("push to my-alerts-Ab_cdefghij12, please", ["my-alerts-"])).toBe(`push to ${HIDDEN}, please`);
+  expect(mask("push to my-alerts-Ab_cdefghij12")).toContain("cdefghij");
+  expect(mask("my-alerts-lab, a.b", ["my-alerts-", "a.b"])).toBe("my-alerts-lab, a.b");
+});
 it("splits a prompt at bb's own lines, tool parts included", () => {
   const m = addonParts('The following instructions come from the BB plugin "m" for its tool "t":\n\nA\n\nThe following instructions come from the BB plugin "m":\n\nB\n\nThe following user instructions come from <dataDir>/AGENTS.md:\n\nC');
   expect([...m]).toEqual([["m", "For its tool t:\n\nA\n\nB"]]);

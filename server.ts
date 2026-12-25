@@ -10,6 +10,7 @@ import { deskCli } from "./src/cli.js";
 import { rpcContract } from "./src/rpc.js";
 import { once, requestRef, requestState } from "./src/once.js";
 import { agentText } from "./src/agent-text.js";
+import { OwnWords } from "./src/own-words.js";
 import { hostFile, linkPath, setBbDir } from "./src/files.js";
 import { readParts } from "./src/parts.js";
 import { KnowledgeList, knowledgeFile, knowledgePage, knowledgeSearch } from "./src/knowledge.js";
@@ -36,6 +37,7 @@ export default async function plugin(bb: BbPluginApi) {
   const ownParts = own("skills/desk-cards/parts");
   const settings = bb.settings.define({
     tellAgents: { type: "boolean", label: "Tell every agent about Desk (what it is for and its commands). `bb desk setup` turns it on.", default: false },
+    agentNotes: { type: "string", label: "Your own words for your agents: a Markdown file whose text they get after Desk's own, for example how you use Desk and how you like your cards (absolute path; empty: none)", default: "" },
     chief: { type: "string", label: "The chief's chat, thr_… (answers go here when no other chat is responsible). `bb desk setup` sets it.", default: "" },
     memoryDir: { type: "string", label: "Notes folder (Knowledge): Markdown files, in folders", default: join(home, "memory") },
     rulesFile: { type: "string", label: "The chief's rules file, usually the CLAUDE.md or AGENTS.md of its folder (Knowledge; empty: not shown)", default: "" },
@@ -46,6 +48,9 @@ export default async function plugin(bb: BbPluginApi) {
     projectRules: { type: "string", label: "Projects whose rule files Knowledge shows (one per line: name|folder|more files, separated by commas)", default: "" },
     jobScripts: { type: "string", label: "Folder with the scripts of the regular jobs (Knowledge)", default: join(bbDir, "plugins", "automations", "scripts") },
     partsDir: { type: "string", label: "Your own parts for drawn cards, one .md file each (besides those Desk brings; the skill desk-cards)", default: join(bbDir, "desk-parts") },
+    leaveOut: { type: "string", label: "Chats whose folder has one of these words in its path are left out of Knowledge, such as those of a test copy (one per line)", default: "" },
+    hideNames: { type: "string", label: "Private names Knowledge hides besides keys and passwords: how they begin (one per line)", default: "" },
+    voiceTask: { type: "string", label: "Title of the task whose chat is told about problems of the voice app Dictate & Delegate (none with that title: the chief)", default: "Voice app" },
     recentDays: { type: "number", label: "Chat tab: days a chat stays in Recent after you wrote in it or it had something for you", default: CHAT_RULES.recentDays },
     helperHours: { type: "number", label: "Cleanup: hours after which a finished helper chat you never wrote in may be archived", default: CHAT_RULES.helperHours },
     quietDays: { type: "number", label: "Cleanup: days of quiet after which a chat you wrote in may be archived", default: CHAT_RULES.quietDays },
@@ -69,7 +74,8 @@ export default async function plugin(bb: BbPluginApi) {
   const lines = (t: string) => t.split("\n").map((l) => l.trim()).filter(Boolean);
   const instructions = new Instructions(() => ({
     sessionsDir: cfg.claudeSessions,
-    skipSessions: [],
+    skipSessions: lines(cfg.leaveOut),
+    hideNames: lines(cfg.hideNames),
     addons: async () => {
       const r = (await bb.sdk.plugins.list()) as unknown as { plugins?: Record<string, unknown>[] } | Record<string, unknown>[];
       return (Array.isArray(r) ? r : (r.plugins ?? [])).filter((p) => p.status === "running").map((p) => ({ id: String(p.id), name: String(p.name ?? p.id) }));
@@ -241,7 +247,7 @@ export default async function plugin(bb: BbPluginApi) {
       changed();
     }
   }
-  const voice = new Voice(store);
+  const voice = new Voice(store, Date.now, () => cfg.voiceTask);
   const chiefEvents = async (threadId: string, afterSeq: number) => {
     const r = (await soon(bb.sdk.threads.events.list({ threadId, afterSeq, order: "asc", limit: EVENT_PAGE, types: [...CHIEF_EVENTS] }), "the chief's turns")) as unknown;
     const list = (Array.isArray(r) ? r : ((r as { events?: unknown[] }).events ?? [])) as Record<string, unknown>[];
@@ -701,6 +707,8 @@ export default async function plugin(bb: BbPluginApi) {
   }
 
   // ---------------------------------------------------------------- what agents are told
+  const ownWords = new OwnWords(store, () => cfg.agentNotes);
+  ownWords.text();
   bb.agents.configure((ctx) => {
     if (!cfg.tellAgents) return { tools: [], skills: [] };
     const threadId = ctx.thread.id;
@@ -712,7 +720,7 @@ export default async function plugin(bb: BbPluginApi) {
     return {
       tools: [],
       skills: ["desk", "desk-cards", "findings"],
-      instructions: agentText({ chief: deskSettings().chief, thread: threadId, task, topic: task ? store.topicOf(task) : null, responsible: !!task && task.responsible === threadId, responsibleFor }),
+      instructions: agentText({ chief: deskSettings().chief, thread: threadId, task, topic: task ? store.topicOf(task) : null, responsible: !!task && task.responsible === threadId, responsibleFor }) + ownWords.text(),
     };
   });
 

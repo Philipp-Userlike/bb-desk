@@ -5,7 +5,7 @@
   "pluginId": "desk",
   "pluginVersion": "0.1.0",
   "builtWith": {
-    "bbVersion": "0.52.0",
+    "bbVersion": "0.46.1",
     "pluginSdkVersion": "0.6.255"
   },
   "runtimeSlots": [
@@ -22,15 +22,15 @@
     "chunks/chunk-B6FNNIYS.js",
     "chunks/chunk-CT7735MP.js",
     "chunks/chunk-DE7H4ONX.js",
-    "chunks/chunk-GOMFGFNI.js",
     "chunks/chunk-IDW5NBET.js",
-    "chunks/chunk-JLXZRNSN.js",
     "chunks/chunk-K3UJ52U2.js",
     "chunks/chunk-KSSZRF6I.js",
     "chunks/chunk-KUUAY63A.js",
     "chunks/chunk-KW6KLOBY.js",
+    "chunks/chunk-LDJZ6FEL.js",
     "chunks/chunk-NUFRM6SI.js",
     "chunks/chunk-NWSBBGNV.js",
+    "chunks/chunk-P4VWXA4D.js",
     "chunks/chunk-P6WZH3FF.js",
     "chunks/chunk-PDZEXPZG.js",
     "chunks/chunk-QAAMZYB7.js",

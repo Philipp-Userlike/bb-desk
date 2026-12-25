@@ -145,7 +145,7 @@ type EventRow = { n: number; id: string; device: string; at: number; kind: Kind;
 type DeviceRow = { id: string; label: string; platform: string; os: string | null; app: string | null; heard_at: number };
 
 export class Voice {
-  constructor(private store: Store, private now: () => number = Date.now) {}
+  constructor(private store: Store, private now: () => number = Date.now, private taskTitle: () => string = () => VOICE.task) {}
   private get db() {
     return this.store.db;
   }
@@ -260,7 +260,7 @@ export class Voice {
       this.store.resolve("voice:chief");
       return changed;
     } catch (e) {
-      this.store.problem("voice:chief", "How long the chief takes couldn't be read from the user's chat", `${e instanceof Error ? e.message : String(e)}\nDesk tries again every minute.`);
+      this.store.problem("voice:chief", "How long the chief takes couldn't be read from its chat", `${e instanceof Error ? e.message : String(e)}\nDesk tries again every minute.`);
       return true;
     } finally {
       this.reading = false;
@@ -519,7 +519,7 @@ export class Voice {
       const before = this.db.prepare(`SELECT id, same, told_at FROM voice_told`).all() as { id: string; same: string; told_at: number }[];
       const at = this.now();
       try {
-        const to = await target(this.store.tasks().find((t) => t.title === VOICE.task));
+        const to = await target(this.store.tasks().find((t) => t.title === this.taskTitle()));
         this.db.transaction(() => list.forEach((p) => mark.run(p.id, sameKind(p), at)))();
         await send(to, this.message(list));
         this.store.resolve("voice:tell");

@@ -100,6 +100,7 @@ export function Chat() {
   // Without a chat in the address: the chat the user last had open (the chief when there is none, or when it can't be
   // read), written into the address without a new history entry (only while the user is on this tab).
   const bare = !here.rest[0];
+  const [toChief, setToChief] = useState<"none" | "unread" | null>(null);
   useEffect(() => {
     // "+" or a chat opened meanwhile: the late answer must not replace it.
     if (!bare) {
@@ -111,27 +112,45 @@ export function Chat() {
     // Right after a ‹ or Cancel Desk drops every move for a moment (a double tap), this one too when the answer comes
     // fast: written again until it stands.
     const name = (id: string) => {
-      if (!id || chosen.current || tabRef.current !== "chat") return; // no chat yet and no chief: nothing to name
+      if (chosen.current || tabRef.current !== "chat") return;
       nav.go(loc("chat", [id], paramsRef.current, overlayRef.current ?? null), { replace: true }); // ☰ tapped meanwhile, or a page over the tab (Usage, a file), stays open
       timer = window.setTimeout(() => name(id), 250);
     };
     withTimeout(rpc.call("lastChat", null) as Promise<{ threadId: string | null }>, 15_000, "reading the last open chat")
       .then((r) => {
         if (chosen.current) return;
-        const id = r.threadId ?? nav.chief;
+        const id = r.threadId;
+        if (!id) return setToChief("none");
         setInitial(id);
         name(id);
       })
       .catch((e) => {
         setLastError(errText(e));
-        if (!chosen.current) setInitial(nav.chief);
+        if (!chosen.current) setToChief("unread");
       });
     return () => window.clearTimeout(timer);
     // On opening the tab, and after leaving a new chat that was opened by its address.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bare]);
 
-  const isChief = current === nav.chief;
+  // The chief instead: only once Desk said who that is (the answer can come after the one above).
+  useEffect(() => {
+    if (!bare) return setToChief(null);
+    if (!toChief || !nav.chief || chosen.current) return;
+    setInitial(nav.chief);
+    if (toChief !== "none") return;
+    // Written again until it stands, like above.
+    const name = () => {
+      if (chosen.current || tabRef.current !== "chat") return window.clearInterval(timer);
+      nav.go(loc("chat", [nav.chief], paramsRef.current, overlayRef.current ?? null), { replace: true });
+    };
+    const timer = window.setInterval(name, 250);
+    name();
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [toChief, nav.chief, bare]);
+
+  const isChief = !!current && current === nav.chief;
   const activeThread = current ? (tree.byId.get(current) ?? live.threads.find((t) => t.id === current)) : undefined;
   // Not among the active chats: ask bb for that one chat directly (reading the whole archived list took up to 40 s).
   type Lookup = { id: string; state: "loading" | "found" | "archived" | "missing" | "error"; title?: string | null; error?: string };
@@ -241,12 +260,12 @@ export function Chat() {
   const chat = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {header}
-      {current ? <ThreadChat key={current} threadId={current} variant={nav.wide ? "full" : "compact"} className="min-h-0 flex-1" /> : <div className="p-8 text-center text-sm text-muted-foreground">Opening your last chat…</div>}
+      {current ? <ThreadChat key={current} threadId={current} variant={nav.wide ? "full" : "compact"} className="min-h-0 flex-1" /> : <div className="p-8 text-center text-sm text-muted-foreground">{toChief && nav.chiefKnown && !nav.chief ? "No chat open. Pick one from the list, or start one with +." : "Opening your last chat…"}</div>}
     </div>
   );
 
   const pane = creating ? (
-    <NewChat hasChief={!!nav.chief} onLeave={() => nav.up(loc("chat", []))} onOpen={(id) => nav.go(loc("chat", [id]), { replace: true })} onScreen={nav.tab === "chat"} />
+    <NewChat hasChief={nav.chiefKnown ? !!nav.chief : null} onLeave={() => nav.up(loc("chat", []))} onOpen={(id) => nav.go(loc("chat", [id]), { replace: true })} onScreen={nav.tab === "chat"} />
   ) : (
     chat
   );

@@ -77,9 +77,9 @@ it("reads Grok's turns and its limit; a missing percentage is Grok's way of sayi
 
 it("services: a key file that can't be read shows, one without numbers says so", async () => {
   const f = path.join(tmp, "k.env");
-  fs.writeFileSync(f, "ASSEMBLYAI_API_KEY=abc\nANTHROPIC_API_KEY=\"abc\"\n");
+  fs.writeFileSync(f, "ASSEMBLYAI_API_KEY=abc\nANTHROPIC_API_KEY=\"abc\"\nNEW_VOICE_API_KEY=abc\nOTHER=abc\n");
   const r = await readServices([f, path.join(tmp, "gone.env")]);
-  expect(r).toMatchObject([{ name: "AssemblyAI, Anthropic API key", error: null, lines: [expect.stringMatching(/can't be asked/)] }, { name: "A key file", error: expect.stringMatching(/gone.env/) }]);
+  expect(r).toMatchObject([{ name: "AssemblyAI, Anthropic API key, New Voice", error: null, lines: [expect.stringMatching(/can't be asked/)] }, { name: "A key file", error: expect.stringMatching(/gone.env/) }]);
   expect(JSON.stringify(r)).not.toContain("abc");
 });
 

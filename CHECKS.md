@@ -8,7 +8,9 @@ A release is reviewed against this file. `npm test` checks what code can check w
 3. Every task has a priority, chosen when it is made. Due date and "comes back" are separate and optional.
 4. An answer goes to the card's chat, else the task's, else the chief. A chat counts as gone only on a definite answer from bb. A lookup that fails is shown and retried; it never reroutes.
 5. When a responsible chat is archived or deleted, the chief becomes responsible, and the log says so. Without a chief nobody is, and an answer that finds no chat is refused with the reason, not lost.
-6. Nothing in Desk works only on one person's setup: folders, chats, models and time zones come from settings or the machine.
+6. Nothing in Desk works only on one person's setup: folders, chats, models, names and time zones come from settings or the machine.
+6a. What is personal stays outside: in Desk's settings and in the file `agentNotes` names, whose text agents get after Desk's own. If that file can't be read, the last good text stays and the user sees why. An own skill with the name of one of Desk's wins (bb's rule: plugin, then user, then project).
+6b. "Not known yet" is never shown as "not set": who the chief is comes a moment after the page (`chiefKnown`). Until then nothing is said about it, and nothing opens an empty chat.
 
 ## Agents
 7. Agents are told what Desk is for and what they can do with it, not how each card must look. This is off until `bb desk setup`.

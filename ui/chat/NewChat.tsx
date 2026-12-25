@@ -18,7 +18,7 @@ let sendingNow = false;
 /** Is there something to see behind "+": a start that failed, or one cut off by a closed page? */
 export const useNewChatFailed = () => !!useDraft<string>(FAILED)[0] || (!sendingNow && !!readSent(KEY));
 
-export function NewChat({ hasChief, onOpen, onLeave, onScreen }: { hasChief: boolean; onOpen: (threadId: string) => void; onLeave: () => void; onScreen: boolean }) {
+export function NewChat({ hasChief, onOpen, onLeave, onScreen }: { hasChief: boolean | null; onOpen: (threadId: string) => void; onLeave: () => void; onScreen: boolean }) {
   const rpc = useDeskRpc();
   const empty: Form = { title: "", prompt: "" };
   const [draft, setDraft] = useDraft<Form>(KEY);
@@ -128,7 +128,7 @@ export function NewChat({ hasChief, onOpen, onLeave, onScreen }: { hasChief: boo
               Cancel
             </button>
           </div>
-          <p className="text-xs text-muted-foreground">{hasChief ? "It sits under the chief." : "No chief is set yet, so it stands on its own."}</p>
+          <p className="text-xs text-muted-foreground">{hasChief === null ? "\u00a0" : hasChief ? "It sits under the chief." : "No chief is set yet, so it stands on its own."}</p>
         </form>
       </div>
     </div>

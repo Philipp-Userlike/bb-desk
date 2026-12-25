@@ -358,9 +358,10 @@ export function DeskApp({ subPath, experimental_search }: PluginNavPanelProps) {
       openCard: (cardId) => push(loc("inbox", [cardId])),
       wide: width >= 900,
       chief: overview.data?.chief ?? "",
+      chiefKnown: !!overview.data,
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hereKey, go, historyBack, backTarget, width, overview.data?.chief]);
+  }, [hereKey, go, historyBack, backTarget, width, overview.data?.chief, !!overview.data]);
 
   // The Mac app's ‹ and › (ui/mac.tsx) are the browser's back and forward, one entry, while that entry is Desk's. bb's own
   // Cmd+[ and Cmd+] do the same; Cmd+] is held back while › is grey (it would open a closed sheet, say).

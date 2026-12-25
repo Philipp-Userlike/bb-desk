@@ -290,6 +290,14 @@ describe("telling an agent", () => {
     expect(sent[0]!.text).not.toContain("read timeout");
     for (let i = 0; i < 40; i++) { now += HOUR; expect(await run()).toBe(false); }
   });
+  it("finds the task by the title from the settings", async () => {
+    voice = new Voice(store, () => now, () => "My voice app");
+    store.createTask({ title: "My voice app", priority: "now", responsible: "thr_mine" }, "t");
+    send([problem()]);
+    now += 10 * MIN;
+    expect(await run()).toBe(true);
+    expect(sent[0]!.to).toBe("thr_mine");
+  });
   it("goes to the chief without the task; the same kind stays quiet for 24 hours, at most one message in 6", async () => {
     send([problem()]);
     now += 10 * MIN;

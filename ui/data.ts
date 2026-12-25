@@ -140,7 +140,9 @@ export type DeskNav = {
   openCard: (cardId: string) => void;
   /** Width of the app, for the few places that lay out differently on a computer. */
   wide: boolean;
+  /** The chief's chat; "" while it isn't known yet (chiefKnown) or none is set. */
   chief: string;
+  chiefKnown: boolean;
 };
 export const NavContext = createContext<DeskNav | null>(null);
 export function useNav(): DeskNav {

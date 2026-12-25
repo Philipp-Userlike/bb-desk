@@ -12,6 +12,8 @@ export type InstructionSources = {
   sessionsDir: string;
   /** Parts of folder names under sessionsDir to leave out (chats of a test copy). */
   skipSessions: string[];
+  /** How private names begin that are hidden besides keys. */
+  hideNames?: string[];
   /** Add-ons that are running now, by id; an older chat may still name one that is off. */
   addons: () => Promise<{ id: string; name: string }[]>;
   /** Claude Code settings files whose hooks add text to a message. */
@@ -29,8 +31,9 @@ export type InstructionSet = { folders: { name: string; docs: Doc[] }[]; errors:
 
 export const HIDDEN = "[hidden]";
 /** Hides keys, passwords and private addresses. When in doubt it hides: a hidden harmless word costs less than a shown key. */
-export function mask(text: string): string {
-  return text
+export function mask(text: string, names: string[] = []): string {
+  const own = names.length ? text.replace(new RegExp(`(?<![\\w-])(?:${names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})[\\w-]{10,}`, "g"), HIDDEN) : text;
+  return own
     .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, HIDDEN)
     // A notification channel's name is all it takes to read and write it.
     .replace(/\b(ntfy\.sh\/)[\w-]+/g, `$1${HIDDEN}`)
@@ -333,8 +336,8 @@ export async function readInstructions(s: InstructionSources): Promise<Instructi
     { name: "With each message", docs: hooks },
     { name: "Regular jobs", docs: jobs },
     { name: "Rules in project folders", docs: projects },
-  ].map((f) => ({ ...f, docs: f.docs.map((d) => ({ ...d, text: mask(d.text), note: d.note && mask(d.note), title: mask(d.title) })) }));
-  return { folders, errors: errors.map(mask) };
+  ].map((f) => ({ ...f, docs: f.docs.map((d) => ({ ...d, text: mask(d.text, s.hideNames), note: d.note && mask(d.note, s.hideNames), title: mask(d.title, s.hideNames) })) }));
+  return { folders, errors: errors.map((e) => mask(e, s.hideNames)) };
 }
 
 const AGAIN_AFTER_MS = 60_000;
