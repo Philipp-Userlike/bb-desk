@@ -8,6 +8,7 @@ import { Conflict, Invalid, NotFound, PRIORITIES, OWNERS, MAX_PAGE_BYTES, MAX_FA
 import type { Desk } from "./desk.js";
 import { importPlan, runImport } from "./import.js";
 import { Improve, LEVELS } from "./improve.js";
+import { CASE_BUTTONS, verdictForAgents } from "./verdict.js";
 import { KINDS, Voice } from "./voice.js";
 import { withParts, type Part } from "./parts.js";
 import { leftForDesk, unknownAnswers } from "./screen.js";
@@ -182,6 +183,19 @@ export function deskCli(desk: Desk, oldChats: () => Promise<unknown>, library: (
 
   const store = desk.store;
   const improve = new Improve(store);
+  const approveCase = (summary: string) =>
+    cliCommand({
+      summary,
+      positionals: [{ name: "case", description: "case_…", required: true }],
+      options: { no: { type: "boolean", description: "Not approved: a draft again" } },
+      async run({ options, positionals }, ctx) {
+        return guard(() => {
+          const c = improve.confirmCase(positionals.case, options.no !== true, by(ctx));
+          desk["bb"].changed();
+          return out({ ok: true, case: { ...c, verdict: verdictForAgents(c.verdict) } });
+        });
+      },
+    });
   const voice = new Voice(store);
   return defineCli({
     name: "desk",
@@ -608,34 +622,25 @@ export function deskCli(desk: Desk, oldChats: () => Promise<unknown>, library: (
           happened: { type: "string", description: "What went wrong (-) or right (+) that time" },
           other: { type: "string", description: "What else was possible there (for a - case; on a + case only if there is something to say)" },
           date: { type: "string", description: 'When it happened, as the user reads it' },
-          replaces: { type: "string", description: "case_… this draft replaces (one the user said is not right); the old one stays readable with their words" },
+          replaces: { type: "string", description: "case_… this draft replaces (one the user answered “Not like this”); the old one stays readable with their words" },
           expected: { type: "string", description: "What should, or should not, come out" },
           level: { type: "string", description: `Who was responsible: ${LEVELS.join(", ")}` },
           finding: { type: "string", repeatable: true, description: "find_… it came from (repeatable)" },
-          confirmed: { type: "boolean", description: "The user confirmed it as a case" },
+          approved: { type: "boolean", description: "The user approved it as a case" },
+          confirmed: { type: "boolean", description: "The older word for --approved" },
         },
         async run({ options }, ctx) {
           return guard(() => {
-            const c = improve.addCase({ mark: options.mark, title: options.title, situation: options.situation, fact: options.fact, happened: options.happened, other: options.other, moment: options.date, replaces: options.replaces, expected: options.expected, level: options.level, findings: options.finding, confirmed: options.confirmed === true }, by(ctx));
+            const c = improve.addCase({ mark: options.mark, title: options.title, situation: options.situation, fact: options.fact, happened: options.happened, other: options.other, moment: options.date, replaces: options.replaces, expected: options.expected, level: options.level, findings: options.finding, confirmed: options.approved === true || options.confirmed === true }, by(ctx));
             desk["bb"].changed();
-            return out({ ok: true, case: c });
+            return out({ ok: true, case: { ...c, verdict: verdictForAgents(c.verdict) }, ...(c.verdict ? {} : { buttonsOnACardAskingAboutIt: CASE_BUTTONS }) });
           });
         },
       }),
-      "case confirm": cliCommand({
-        summary: "Mark a case as confirmed by the user (or, with --no, as not confirmed).",
-        positionals: [{ name: "case", description: "case_…", required: true }],
-        options: { no: { type: "boolean", description: "Not confirmed" } },
-        async run({ options, positionals }, ctx) {
-          return guard(() => {
-            const c = improve.confirmCase(positionals.case, options.no !== true, by(ctx));
-            desk["bb"].changed();
-            return out({ ok: true, case: c });
-          });
-        },
-      }),
+      "case approve": approveCase("Mark a case as approved by the user (or, with --no, as a draft again)."),
+      "case confirm": approveCase("The older name of `case approve`."),
       "case list": cliCommand({
-        summary: "Cases, newest first, each with the user's verdict: none, right, not right or talk (the user wants to talk about it), their words as the user wrote them, when, and replaces/replacedBy. Only \"right\" ones count as cases.",
+        summary: "Cases, newest first, each with the user's verdict: draft (no answer yet), approved, not like this or talk (the user wants to talk about it), their words as the user wrote them, when, and replaces/replacedBy. Only approved ones count as cases.",
         options: { json: { type: "boolean", description: "The output is always JSON; accepted for scripts" } },
         async run() {
           return guard(() => out(improve.caseList()));

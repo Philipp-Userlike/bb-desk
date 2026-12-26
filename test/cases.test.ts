@@ -2,6 +2,7 @@
 import Database from "better-sqlite3";
 import { beforeEach, describe, expect, it } from "vitest";
 import { caseParts, Improve } from "../src/improve";
+import { VERDICT_WORDS } from "../src/verdict";
 import { Store } from "../src/store";
 
 const OLD = "The user says: \"x\"\n\nSecond paragraph. What do you do?\n\nThe fact that decides it: The user said so.\nWhere it went wrong: It guessed.\nThe other choice there: Ask them.\nFrom 30 Oct 2026.";
@@ -35,17 +36,17 @@ describe("the user's verdict", () => {
     const c = add();
     expect((await im.judge(c.id, "right", null, null, send)).confirmed).toBe(1);
     expect((await im.judge(c.id, null, null, "right", send)).verdict).toBeNull();
-    expect(im.caseList()[0]).toMatchObject({ verdict: "none", confirmed: 0 });
+    expect(im.caseList()[0]).toMatchObject({ verdict: "draft", confirmed: 0 });
     expect(sent).toEqual([]);
   });
   it("not right goes to the improvement chat with the user's words, and so does its undo", async () => {
     const c = add();
     await im.judge(c.id, "not right", "should ask", null, send);
-    expect(im.caseList()[0]).toMatchObject({ verdict: "not right", verdict_words: "should ask", confirmed: 0 });
+    expect(im.caseList()[0]).toMatchObject({ verdict: "not like this", verdict_words: "should ask", confirmed: 0 });
     await im.judge(c.id, null, null, "not right", send);
     expect(sent.map((s) => s[0])).toEqual(["thr_improve", "thr_improve"]);
-    expect(sent[0]![1]).toContain("Not right: should ask\n\n---\n[Desk]");
-    expect(sent[1]![1]).toContain("took back");
+    expect(sent[0]![1]).toContain("Not like this: should ask\n\n---\n[Desk]");
+    expect(sent[1]![1]).toContain("took back “Not like this”");
   });
   it("talk, then right: the waiting chat is told", async () => {
     const c = add();
@@ -68,6 +69,12 @@ describe("the user's verdict", () => {
     expect(() => add({ replaces: c.id })).toThrow("already replaced");
     await im.judge(n.id, "right", null, null, send);
     expect(() => add({ replaces: n.id })).toThrow("approved");
+  });
+  it("agents and messages get the words on screen; what is stored stays as it was", async () => {
+    const c = add({ confirmed: true });
+    expect(im.caseList()[0]).toMatchObject({ verdict: "approved", confirmed: 1 });
+    expect(im.mustCase(c.id).verdict).toBe("right");
+    expect(Object.values(VERDICT_WORDS).join()).toBe("Approved,Not like this,Talk about it");
   });
   it("an agent can't take back the user's not right", async () => {
     const c = add();

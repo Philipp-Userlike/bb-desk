@@ -367,8 +367,8 @@ bb desk finding set find_… [--title …] [--what …] [--how …] [--why …] 
 bb desk finding card --finding find_… [--finding find_… …] [--title …] [--how …] [--why …] [--proposed …] [--unknown …]
 bb desk finding list [--limit N]
 bb desk case add    --mark +|- --title "…" [--situation "…"] [--fact "…"] [--happened "…"] [--other "…"] [--expected "…"]
-                   [--date "30 Oct 2026"] [--level …] [--finding find_… …] [--replaces case_…] [--confirmed]
-bb desk case confirm case_… [--no]
+                   [--date "30 Oct 2026"] [--level …] [--finding find_… …] [--replaces case_…] [--approved]
+bb desk case approve case_… [--no]
 bb desk case list
 bb desk change log  --title "…" --where "the chief's rules" [--before "…"] --after "…" [--why "…"] [--finding …] [--case …]
 bb desk change list
@@ -390,17 +390,18 @@ bb desk improve show
   with several `--finding` it is one card for all (needs `--title`, and the shared cause in `--how`/`--why`…). The
   findings themselves always stay.
 - A case is a finding condensed: the least that still shows the situation, the fact that decides it, what should
-  or should not come out. Made with the user; `--confirmed` when the user confirmed it.
+  or should not come out. Made with the user; `--approved` when the user approved it.
 - `--situation` is the case itself, word for word what a fresh agent gets; the rest is for the user: `--fact` (what decides
   it), `--happened` (where it went wrong, or what went right), `--other` (what else was possible), `--expected` (what
   should have come out), `--date`. A missing part shows as missing, except `--other` on a + case: nothing went wrong there, so it is
   only shown if given. Older cases that hold these as labelled lines in
   their situation are shown split; their text isn't changed.
-- The user answers each case in Improve > Cases: right, not right, talk about it, and can undo. "Right" is only stored. "Not
-  right" and "talk about it" reach the improvement chat as the user's message with their words (the chief, if that chat is
-  gone), and so does taking them back. Only a case with verdict "right" counts as a case. "Not right" without words asks
-  for no new draft; with words, a new draft goes in with `--replaces` (the old one stays readable from it).
-- `case list` has per case `verdict` (none | right | not right | talk), `verdict_words`, `verdict_at`, `replaces`,
+- The user answers each case in Improve > Cases: approve, not like this, talk about it, and can undo. "Approve" is only
+  stored. "Not like this" and "talk about it" reach the improvement chat as the user's message with their words (the chief,
+  if that chat is gone), and so does taking them back. Until it is approved a case is a draft; only an approved one counts
+  as a case. A card that asks about one has the buttons "Approve" and "Not like this" ("Right" and "Not right" on older
+  cards mean the same). "Not like this" without words asks for no new draft; with words, a new draft goes in with `--replaces` (the old one stays readable from it).
+- `case list` has per case `verdict` (draft | approved | not like this | talk), `verdict_words`, `verdict_at`, `replaces`,
   `replacedBy`, the parts above, and `text` (the stored situation, unsplit).
 - `change log` after a change was applied (the exact text in `--after`, the replaced text in `--before`): it shows
   in Improve's Changelog. Nothing in Improve applies anything by itself.

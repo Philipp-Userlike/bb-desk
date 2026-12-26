@@ -4,16 +4,13 @@
 // improvement chat, which writes them here; applied changes form the changelog. Nothing here changes anything else.
 import { Conflict, Invalid, newId, parseMoment, text, type Actor, type Store } from "./store.js";
 import { MAX_WRITTEN } from "./limits.js";
+import { VERDICT_WORDS, verdictForAgents, type Verdict } from "./verdict.js";
 
 export const MARKS = ["+", "-"] as const;
 export type Mark = (typeof MARKS)[number];
 /** Who was responsible, as on the concept page. */
 export const LEVELS = ["you", "setup", "tooling", "harness", "model"] as const;
 export type Level = (typeof LEVELS)[number];
-
-/** What the user says about a case. Only "right" makes it a case; "talk" is still open. */
-export const VERDICTS = ["right", "not right", "talk"] as const;
-export type Verdict = (typeof VERDICTS)[number];
 
 export type FindingRow = { id: string; mark: Mark; title: string; what: string | null; how: string | null; why_responsible: string | null; proposed: string | null; unknown: string | null; level: Level | null; place: string | null; happened_at: number | null; link: string | null; ref: string | null; card_id: string | null; found_at: number; found_by: string | null };
 export type CaseRow = { id: string; mark: Mark; title: string; situation: string | null; expected: string | null; level: Level | null; findings: string; confirmed: number; created_at: number; created_by: string | null; verdict: Verdict | null; verdict_words: string | null; verdict_at: number | null; verdict_told: string | null; fact: string | null; happened: string | null; other: string | null; moment: string | null; replaces: string | null };
@@ -255,7 +252,7 @@ export class Improve {
       const old = this.mustCase(replaces);
       const newer = this.cases().find((c) => c.replaces === old.id);
       if (newer) throw new Conflict(`“${old.title}” is already replaced by “${newer.title}” (${newer.id}); replace that one.`);
-      if (old.verdict === "right") throw new Conflict(`The user said “${old.title}” is right; a case the user approved isn't replaced.`);
+      if (old.verdict === "right") throw new Conflict(`The user approved “${old.title}”; an approved case isn't replaced.`);
     }
     const row: CaseRow = { id: newId("case"), mark: mark(input.mark), title, situation: text(input.situation ?? null, "--situation", 4000), expected: text(input.expected ?? null, "--expected", 4000), level: level(input.level), findings: JSON.stringify(fs), confirmed: input.confirmed ? 1 : 0, created_at: this.now(), created_by: by, verdict: input.confirmed ? "right" : null, verdict_words: null, verdict_at: input.confirmed ? this.now() : null, verdict_told: null, fact: text(input.fact ?? null, "--fact", 2000), happened: text(input.happened ?? null, "--happened", 4000), other: text(input.other ?? null, "--other", 4000), moment: text(input.moment ?? null, "--date", 60), replaces };
     const cols = Object.keys(row) as (keyof CaseRow)[];
@@ -265,7 +262,7 @@ export class Improve {
   }
   confirmCase(id: string, confirmed: boolean, by: Actor): CaseRow {
     const c = this.mustCase(id);
-    if (!confirmed && c.verdict !== "right") throw new Conflict(c.verdict ? `The user answered “${c.verdict}” on this case; that stays (only the user takes it back, in Improve).` : "This case isn't confirmed; nothing changed.");
+    if (!confirmed && c.verdict !== "right") throw new Conflict(c.verdict ? `The user answered “${VERDICT_WORDS[c.verdict]}” on this case; that stays (only the user takes it back, in Improve).` : "This case isn't approved; nothing changed.");
     return this.setVerdict(c.id, confirmed ? "right" : null, null, null, by);
   }
   mustCase(id: string): CaseRow {
@@ -276,11 +273,11 @@ export class Improve {
   setVerdict(id: string, verdict: Verdict | null, words: string | null, told: string | null, by: Actor): CaseRow {
     const c = this.mustCase(id);
     this.db.prepare(`UPDATE cases SET verdict = ?, verdict_words = ?, verdict_at = ?, verdict_told = ?, confirmed = ? WHERE id = ?`).run(verdict, words, verdict ? this.now() : null, told, verdict === "right" ? 1 : 0, c.id);
-    this.store.log("case", `Case ${verdict ? { right: "is right", "not right": "is not right", talk: "to talk about" }[verdict] : `open again${c.verdict ? ` (was: ${c.verdict})` : ""}`}: “${c.title}”${words ? ` “${words.slice(0, 400)}”` : ""}`, by);
+    this.store.log("case", `Case ${verdict ? { right: "approved", "not right": "not like this", talk: "to talk about" }[verdict] : `a draft again${c.verdict ? ` (was: ${VERDICT_WORDS[c.verdict]})` : ""}`}: “${c.title}”${words ? ` “${words.slice(0, 400)}”` : ""}`, by);
     return this.mustCase(id);
   }
   /**
-   * The user's tap on a case in the tab (null: undo). "Not right" and "talk about it" go to the improvement chat with their
+   * The user's tap on a case in the tab (null: undo). "Not like this" and "talk about it" go to the improvement chat with their
    * words, and so does the undo of one that went there. Told first, kept after: if the chat can't be told, nothing
    * changes and the user sees why. `seen` is the verdict their page showed: a tap on an old page is refused, never applied.
    */
@@ -290,13 +287,13 @@ export class Improve {
     if (verdict && this.cases().some((x) => x.replaces === c.id)) throw new Conflict("A newer version replaced this case; nothing was saved. Answer on that one.");
     if (verdict && c.verdict && c.verdict !== "talk") throw new Conflict("This case already has your answer; undo it first.");
     const w = text(words, "What you wrote", MAX_WRITTEN);
-    // A talk that is settled with "right" is told too: the chat is waiting on it.
+    // A talk that is settled with "Approve" is told too: the chat is waiting on it.
     const to = verdict === "right" || verdict === null ? c.verdict_told : this.setting("chat");
     if (!to && verdict && verdict !== "right") throw new Conflict("No improvement chat is set up, so nobody would get this; nothing was saved.");
     let told: string | null = null; // who really got it: the chief, if the improvement chat is gone
     if (to) {
-      const line = verdict === "not right" ? "Not right" : verdict === "talk" ? "Talk about it" : verdict === "right" ? "Right" : "Undone";
-      const how = verdict === null ? `The user took back “${c.verdict}” on the case “${c.title}” in Improve; it is open again.` : `${line} on the case “${c.title}” in Improve.${verdict === "not right" ? (w ? " Not used as a case." : " The user wrote nothing with it: it isn't used as a case, and no new draft is asked for.") : ""}`;
+      const line = verdict ? VERDICT_WORDS[verdict] : "Undone";
+      const how = verdict === null ? `The user took back “${c.verdict ? VERDICT_WORDS[c.verdict] : ""}” on the case “${c.title}” in Improve; it is a draft again.` : `${line} on the case “${c.title}” in Improve.${verdict === "not right" ? (w ? " Not used as a case." : " The user wrote nothing with it: it isn't used as a case, and no new draft is asked for.") : ""}`;
       told = await send(to, `${w ? `${line}: ${w}` : line}\n\n---\n[Desk] ${how} (${c.id})`);
     }
     return this.setVerdict(c.id, verdict, w, verdict === null ? null : told, "user");
@@ -304,7 +301,7 @@ export class Improve {
   /** For agents: every case with the user's verdict and what it replaces. */
   caseList() {
     const all = this.cases();
-    return all.map((c) => ({ ...c, findings: JSON.parse(c.findings) as string[], verdict: c.verdict ?? "none", ...caseParts(c), text: c.situation, created_at: new Date(c.created_at).toISOString(), verdict_at: c.verdict_at ? new Date(c.verdict_at).toISOString() : null, replacedBy: all.find((x) => x.replaces === c.id)?.id ?? null }));
+    return all.map((c) => ({ ...c, findings: JSON.parse(c.findings) as string[], verdict: verdictForAgents(c.verdict), ...caseParts(c), text: c.situation, created_at: new Date(c.created_at).toISOString(), verdict_at: c.verdict_at ? new Date(c.verdict_at).toISOString() : null, replacedBy: all.find((x) => x.replaces === c.id)?.id ?? null }));
   }
 
   // -------------------------------------------------------------- changelog

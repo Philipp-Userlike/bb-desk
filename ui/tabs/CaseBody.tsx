@@ -1,5 +1,5 @@
 // One case, opened in Improve > Cases: what happened, what else was possible, what should have come out (a part the
-// draft doesn't have is named as missing, never filled in), and the user's answer: right, not right, talk about it. Each can
+// draft doesn't have is named as missing, never filled in), and the user's answer: approve, not like this, talk about it. Each can
 // be undone. An answer that couldn't be saved or delivered stays on screen in red, with the user's words still in the field.
 import { enterSends } from "../mouse.js";
 import { Check, MessageCircle, Undo2, X } from "lucide-react";
@@ -7,20 +7,20 @@ import { useRef, useState } from "react";
 import type { ImproveView } from "../../src/improve";
 import { cn, ErrorLine, isLong, TooLong, when } from "../bits.js";
 import { MAX_WRITTEN } from "../../src/limits.js";
+import { VERDICT_WORDS, type Verdict } from "../../src/verdict.js";
 import { dropSent, joined, markSent, readDraft, useDraft, useSent } from "../drafts.js";
 import { SentBox } from "../SentBox.js";
 import { errText, pokeLive, TapError, tapCall, useDeskRpc } from "../data.js";
 
 export type Case = ImproveView["cases"][number];
-type Verdict = NonNullable<Case["verdict"]>;
-const SAID: Record<Verdict, string> = { right: "Right", "not right": "Not right", talk: "To talk about" };
+const SAID: Record<Verdict, string> = { ...VERDICT_WORDS, talk: "To talk about" };
 
 /** Where a case stands, on its row: a draft is dashed and grey, an approved one filled and green. */
 export function CaseSign({ c }: { c: Case }) {
   if (c.replacedBy) return <span className="shrink-0 text-xs text-muted-foreground">replaced</span>;
   const chip = "flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-xs";
-  if (c.verdict === "right") return <span className={cn(chip, "border-emerald-600 bg-emerald-600 font-semibold text-white")}><Check className="size-3.5" />Right</span>;
-  if (c.verdict === "not right") return <span className={cn(chip, "border-red-500/60 text-red-700 dark:text-red-300")}><X className="size-3.5" />Not right</span>;
+  if (c.verdict === "right") return <span className={cn(chip, "border-emerald-600 bg-emerald-600 font-semibold text-white")}><Check className="size-3.5" />{SAID.right}</span>;
+  if (c.verdict === "not right") return <span className={cn(chip, "border-red-500/60 text-red-700 dark:text-red-300")}><X className="size-3.5" />{SAID["not right"]}</span>;
   if (c.verdict === "talk") return <span className={cn(chip, "border-blue-500/60 text-blue-700 dark:text-blue-300")}><MessageCircle className="size-3.5" />Talk</span>;
   return <span className={cn(chip, "border-dashed border-muted-foreground/60 text-muted-foreground")}>Draft</span>;
 }
@@ -99,7 +99,7 @@ export function CaseBody({ c, all, findings, onOpen, onFinding }: { c: Case; all
       })}
       {old ? (
         <div className="border-l-2 border-muted-foreground/40 pl-3 text-[13px] text-muted-foreground">
-          New version of a case you called {old.verdict ? SAID[old.verdict].toLowerCase() : "nothing yet"}{old.words ? `: “${old.words}”` : ""}
+          New version of a case {old.verdict ? `you answered with “${VERDICT_WORDS[old.verdict]}”` : "you hadn't answered yet"}{old.words ? `: “${old.words}”` : ""}
           <Link onClick={() => onOpen(old.id)}>The old version</Link>
         </div>
       ) : null}
@@ -112,7 +112,7 @@ export function CaseBody({ c, all, findings, onOpen, onFinding }: { c: Case; all
           <TooLong text={words} max={MAX_WRITTEN} />
           <div className="flex gap-2">
             <button type="button" className={cn(btn, "flex-1")} disabled={!!busy} onClick={() => { setAsking(null); setError(null); }}>Cancel</button>
-            <button type="button" className={cn(btn, "flex-1 border-blue-600 bg-blue-600 text-white hover:bg-blue-700")} disabled={!!busy || isLong(words, MAX_WRITTEN)} onClick={() => void judge(asking, words)}>{busy ? "Sending…" : asking === "talk" ? "Send" : "Not right"}</button>
+            <button type="button" className={cn(btn, "flex-1 border-blue-600 bg-blue-600 text-white hover:bg-blue-700")} disabled={!!busy || isLong(words, MAX_WRITTEN)} onClick={() => void judge(asking, words)}>{busy ? "Sending…" : asking === "talk" ? "Send" : SAID["not right"]}</button>
           </div>
         </div>
       ) : (
@@ -128,8 +128,8 @@ export function CaseBody({ c, all, findings, onOpen, onFinding }: { c: Case; all
           ) : null}
           {!c.verdict || c.verdict === "talk" ? (
             <div className="flex flex-wrap gap-2">
-              <button type="button" className={cn(btn, "flex-1 whitespace-nowrap")} disabled={!!busy} onClick={() => void judge("right")}><Check className="size-4 text-emerald-600" />{busy === "right" ? "Saving…" : "Right"}</button>
-              <button type="button" className={cn(btn, "flex-1 whitespace-nowrap")} disabled={!!busy} onClick={() => setAsking("not right")}><X className="size-4 text-red-500" />Not right</button>
+              <button type="button" className={cn(btn, "flex-1 whitespace-nowrap")} disabled={!!busy} onClick={() => void judge("right")}><Check className="size-4 text-emerald-600" />{busy === "right" ? "Saving…" : "Approve"}</button>
+              <button type="button" className={cn(btn, "flex-1 whitespace-nowrap")} disabled={!!busy} onClick={() => setAsking("not right")}><X className="size-4 text-red-500" />{SAID["not right"]}</button>
               {c.verdict ? null : <button type="button" className={cn(btn, "w-full")} disabled={!!busy} onClick={() => setAsking("talk")}><MessageCircle className="size-4 text-blue-600" />Talk about it</button>}
             </div>
           ) : null}

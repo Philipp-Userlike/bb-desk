@@ -161,7 +161,7 @@ export const rpcContract = defineRpcContract({
   setLastChat: { input: z.object({ threadId, late: z.string().max(500).optional() }).strict(), output: ok },
   /** Knowledge: what exists (profile, rules, notes by folder, skills), one file, a search. */
   improve: { input: z.null(), output: z.any() },
-  /** The user's verdict on a case (null: undo); `seen` is the one their page showed. */
+  /** The user's verdict on a case (null: undo); `seen` is the one their page showed. The values are the stored ones (src/verdict.ts). */
   caseJudge: { input: z.object({ id: z.string().regex(/^case_[A-Za-z0-9]+$/), verdict: z.enum(["right", "not right", "talk"]).nullable(), seen: z.enum(["right", "not right", "talk"]).nullable(), words: z.string().max(DOOR).optional(), requestId: requestId.optional() }).strict(), output: z.any() },
   /** `fresh`: read the files again before answering (else the kept list, checked behind the answer). */
   knowledge: { input: z.object({ fresh: z.boolean().optional() }).strict().nullable(), output: z.any() },
