@@ -319,6 +319,11 @@ export class Usage {
       services: this.serviceViews,
     };
   }
+  /** How full Claude's limits are, for the top of every chat; null where Claude was never used. */
+  claude(): SourceView | null {
+    const s = this.sourceView(SOURCES.find((x) => x.id === "claude")!, this.now());
+    return s.used || s.limits.length ? s : null;
+  }
   /** Who the chief is: set by the server, so a row of its own stands for it. */
   chief: () => string | null = () => null;
   /** When the files were last read through, or null. */
