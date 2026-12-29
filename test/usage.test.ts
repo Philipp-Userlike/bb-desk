@@ -149,6 +149,7 @@ it("limits: a refused call means full, an ended window is unknown and not 0, day
   expect(u.view({ range: "window" })).toMatchObject({ from: at(15) });
   now = at(21);
   expect(u.view({ range: "7" }).sources[0]!.limits[0]).toMatchObject({ used: null, ended: true });
+  expect(u.claude()!.limits[0]).toMatchObject({ kind: "five_hour", used: null, ended: true });
 });
 
 it("asks for limits only after new work, not each minute, and a failure shows without hiding the rest", async () => {
@@ -189,6 +190,7 @@ it("without Claude Code there is nothing to count, and a limit nobody allowed to
   opts = { ...opts, root: path.join(tmp, "nowhere"), optional: true };
   await u.read();
   expect(u.view({ range: "today" })).toMatchObject({ sources: [], counting: false });
+  expect(u.claude()).toBeNull();
   expect(u.failed().size).toBe(0);
   await expect(readClaudeLimits(async () => null, { on: false, model: "x" })).rejects.toThrow(NotAsked);
   limits = () => readClaudeLimits(async () => null, { on: false, model: "x" });

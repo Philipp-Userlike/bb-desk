@@ -135,6 +135,8 @@ export const rpcContract = defineRpcContract({
   jobRuns: { input: z.null(), output: z.any() },
   /** The usage page: limits, tokens per task, chat and job, over a range or a part of it the user tapped. */
   usage: { input: z.object({ source: z.enum(["claude", "grok"]).optional(), range: z.enum(RANGES), part: z.object({ from: z.number(), to: z.number() }).strict().nullable().optional() }).strict(), output: z.any() },
+  /** How full Claude's limits are, for the top of every chat; null where Claude was never used. */
+  claudeLimits: { input: z.null(), output: z.any() },
   /** The voice app: devices, problems, how long the steps take, over 1, 7 or 30 days. */
   voice: { input: z.object({ days: z.union([z.literal(1), z.literal(7), z.literal(30)]) }).strict(), output: z.any() },
   /** Takes a device off the list, with everything it sent; it is back when it sends again. */

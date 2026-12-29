@@ -12,6 +12,7 @@ import { buildTree, chatInfo } from "../chat/tree.js";
 import { AlertBox, cn, ErrorLine } from "../bits.js";
 import { errText, useDeskRpc, useLive, useNav, withTimeout } from "../data.js";
 import { loc } from "../route.js";
+import { ClaudeLimits } from "../usage/ClaudeLimits.js";
 
 export function Chat() {
   const nav = useNav();
@@ -189,14 +190,15 @@ export function Chat() {
 
   const newFailed = useNewChatFailed();
   const startNew = () => nav.push(loc("chat", ["new"]));
+  const openUsage = () => nav.push({ ...here, overlay: null, params: { ...here.params, usage: "today" } });
   const list = (
-    <ChatList tree={tree} status={live.status} info={info} linksError={links.error} chief={nav.chief} current={current} onOpen={open} onNew={startNew} newFailed={newFailed} onUsage={() => nav.push({ ...here, overlay: null, params: { ...here.params, usage: "today" } })} onClose={nav.wide ? undefined : () => setListOpen(false)} />
+    <ChatList tree={tree} status={live.status} info={info} linksError={links.error} chief={nav.chief} current={current} onOpen={open} onNew={startNew} newFailed={newFailed} onUsage={openUsage} onClose={nav.wide ? undefined : () => setListOpen(false)} />
   );
 
   const header = (
     <div className="shrink-0 border-b">
       {/* One small line, only for switching chats: ☰ all chats, the title in full (it wraps, never
-          cut off), Back from the chief to the chat before, ⋯ for archiving. */}
+          cut off), how full Claude's limits are, Back from the chief to the chat before, ⋯ for archiving. */}
       <div className="flex min-h-9 items-center gap-0.5 px-1">
         {!nav.wide ? (
           <button type="button" onClick={() => setListOpen(true)} aria-label="All chats" className="flex size-8 shrink-0 items-center justify-center rounded-full hover:bg-accent">
@@ -207,6 +209,7 @@ export function Chat() {
           {isChief ? <Star className="size-3.5 shrink-0 fill-current text-amber-500" aria-label="the chief" /> : null}
           <span className="min-w-0 break-words text-[14px] font-semibold leading-tight">{thread?.displayTitle ?? (isChief ? "Chief of staff" : current ? "Chat" : "")}</span>
         </div>
+        <ClaudeLimits onOpen={openUsage} />
         {!nav.wide && !creating ? (
           <button type="button" onClick={startNew} aria-label="New chat" className="relative flex size-8 shrink-0 items-center justify-center rounded-full hover:bg-accent">
             <Plus className="size-4" />

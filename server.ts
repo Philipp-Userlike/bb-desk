@@ -499,6 +499,7 @@ export default async function plugin(bb: BbPluginApi) {
       if (!at || Date.now() - at > 60_000) void readUsage().then(changed);
       return usage.view(q);
     }),
+    claudeLimits: () => plain(() => usage.claude()),
     voice: ({ days }) => plain(() => voice.view(days)),
     voiceDeviceRemove: ({ device }) => plain(() => {
       const r = voice.remove(device);
