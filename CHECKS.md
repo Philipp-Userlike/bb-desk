@@ -56,7 +56,7 @@ A release is reviewed against this file. `npm test` checks what code can check w
 32c. A chat's tokens count for the task of its own link, its job's, else that of the nearest chat above it. The chief's link counts for nobody, and inherited links are left out.
 
 32d. A chat started with + is a child of the chief, in its project and folder; while no chief is set it stands on its own. One tap starts one chat, also after a double tap or a lost reply. Its first message counts as the user's, and it takes no task from the chief. A start that failed, or that nobody confirmed, is said with the user's text, and as a red dot on + after leaving the page. Cancel and ‹ land in the chat last open, and the address names it.
-32e. At the top of every open chat: Claude's 5-hour and weekly limits in percent, the same numbers as on the Usage page. Each is a ring that fills up; a tap opens that page. Green, amber from 70%, red from 90%, "–" when not known, dimmed when the last reading failed.
+32e. At the top of every open chat: Claude's 5-hour and weekly limits in percent, the same numbers as on the Usage page. Each is a ring that fills up, with the time or weekday it resets; a tap opens that page. Green, amber from 70%, red from 90%, "–" when not known, dimmed when the last reading failed.
 
 ## Tasks
 33. One sign means one thing on every screen.

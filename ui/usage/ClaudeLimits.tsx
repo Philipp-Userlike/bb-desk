@@ -1,11 +1,14 @@
 // How full Claude's 5-hour and weekly limits are, at the top of every chat: a ring each that fills up and
-// goes from green to amber to red, with the percentage inside. A tap opens Usage.
+// goes from green to amber to red, with the percentage inside, and when it resets. A tap opens Usage.
 import type { SourceView } from "../../src/usage";
 import { ago, cn } from "../bits.js";
 import { useLive } from "../data.js";
-import { moment } from "./words.js";
+import { clock, moment } from "./words.js";
 
 const SHOWN = [["five_hour", "5h", "5 hours"], ["seven_day", "W", "Week"]] as const;
+
+/** "15:00" within a day, else the weekday: "Sun". */
+const resetTime = (ms: number) => (ms - Date.now() < 86_400_000 ? clock(ms) : new Date(ms).toLocaleDateString("en-GB", { weekday: "short" }));
 
 export function ClaudeLimits({ onOpen }: { onOpen: () => void }) {
   const { data, error } = useLive((r) => r.call("claudeLimits", null) as Promise<SourceView | null>, [], 60_000);
@@ -15,15 +18,18 @@ export function ClaudeLimits({ onOpen }: { onOpen: () => void }) {
     const l = data.limits.find((x) => x.kind === kind);
     const percent = l && l.used !== null ? Math.round(l.used * 100) : null;
     const more = l && percent !== null ? `, ${l.resets ? `resets ${moment(l.resets, Date.now())}, ` : ""}read ${ago(l.at)}${ago(l.at) === "just now" ? "" : " ago"}` : "";
-    return { short, percent, says: `${name} ${percent === null ? "not known" : `${percent}%`}${more}` };
+    return { short, percent, resets: l?.resets && percent !== null ? resetTime(l.resets) : null, says: `${name} ${percent === null ? "not known" : `${percent}%`}${more}` };
   });
   const label = `Claude's limits: ${rows.map((r) => r.says).join("; ")}${failed ? `. Couldn't be read again: ${failed}` : ""}`;
   return (
-    <button type="button" onClick={onOpen} aria-label={label} title={label} className={cn("flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg px-1 hover:bg-accent", failed && "opacity-50")}>
+    <button type="button" onClick={onOpen} aria-label={label} title={label} className={cn("flex min-h-8 shrink-0 items-center gap-[7px] rounded-lg px-1 hover:bg-accent", failed && "opacity-50")}>
       {rows.map((r) => (
-        <span key={r.short} className="flex items-center gap-0.5 text-[10px] text-muted-foreground">
-          {r.short}
+        <span key={r.short} className="flex items-center gap-[3px] text-left text-[10px] leading-[11px]">
           <Ring percent={r.percent} />
+          <span>
+            <span className="block font-semibold">{r.short}</span>
+            {r.resets ? <span className="block text-muted-foreground">{r.resets}</span> : null}
+          </span>
         </span>
       ))}
     </button>
