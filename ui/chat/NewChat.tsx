@@ -3,6 +3,7 @@
 // or that nobody confirmed, is said here, also when the user had left the page meanwhile (a red dot on "+").
 import { experimental_ProviderModelPicker as ModelPicker } from "@get-bb/plugin-sdk/app";
 import { useEffect, useRef, useState } from "react";
+import { apartFor } from "../../src/apart.js";
 import type { ChatDefaults, Pick } from "../../src/chat-model.js";
 import { MAX_TITLE, MAX_WRITTEN } from "../../src/limits.js";
 import { cn, ErrorLine, isLong, PageTitle, TooLong } from "../bits.js";
@@ -39,7 +40,7 @@ export function NewChat({ hasChief, onOpen, onLeave, onScreen }: { hasChief: boo
   const defaults = useLive((r) => r.call("chatDefaults", null) as Promise<ChatDefaults>, [], 60_000);
   const usual = defaults.data?.pick;
   const pick = form.pick ?? usual;
-  const apart = !!pick && !!defaults.data?.apart.includes(pick.providerId);
+  const apart = !!pick && !!apartFor(defaults.data?.apart ?? [], pick.providerId, pick.model);
   const sent = useSent<Form>(KEY, setDraft);
   const inFlight = useRef(false);
   const [busy, setBusy] = useState(false);

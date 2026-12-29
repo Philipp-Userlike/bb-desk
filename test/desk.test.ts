@@ -1,4 +1,5 @@
 // The invariants in CHECKS.md that code can check without bb: routing, hand-over, answering once, dates, jobs, import.
+import { readApart } from "../src/apart";
 import { readdirSync, readFileSync } from "node:fs";
 import Database from "better-sqlite3";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -43,7 +44,7 @@ function setup() {
     },
     changed() {},
   };
-  const desk = new Desk(store, fake, () => ({ chief: CHIEF, childModel: "m", childReasoning: "medium", childPermission: "full", childTier: "default", childProvider: "claude-code", apart: new Map() }) as never);
+  const desk = new Desk(store, fake, () => ({ chief: CHIEF, childModel: "m", childReasoning: "medium", childPermission: "full", childTier: "default", childProvider: "claude-code", apart: [] }) as never);
   return { store, fake, desk };
 }
 
@@ -334,12 +335,17 @@ describe("a chat the user starts", () => {
     const dropped: string[] = [];
     s.fake.spawn = async (a) => (got.push(a), "thr_new");
     Object.assign(s.fake, { modes: async () => ["accept-edits", "full"], ownFolder: async () => "env_own", dropFolder: async (id: string) => void dropped.push(id) });
-    const desk = new Desk(s.store, s.fake as unknown as Bb, () => ({ chief: CHIEF, childModel: "m", childReasoning: "medium", childPermission: "full", childTier: "default", childProvider: "claude-code", apart: new Map([["free", "accept-edits"]]) }));
+    const desk = new Desk(s.store, s.fake as unknown as Bb, () => ({ chief: CHIEF, childModel: "m", childReasoning: "medium", childPermission: "full", childTier: "default", childProvider: "claude-code", apart: readApart("free | accept-edits | good/model") }));
     const pick = { providerId: "free", model: "f", reasoningLevel: "low" };
     await desk.startChat({ prompt: "hi", pick });
     await desk.startTask({ by: CHIEF, task: { title: "T", priority: "soon" }, prompt: "go", provider: "free", model: "f" });
     for (const g of got) expect(g).toMatchObject({ environmentId: "env_own", projectId: "proj_personal", permissionMode: "accept-edits", parentThreadId: CHIEF, apart: true });
     expect(got).toHaveLength(2);
+    // A model named as trusted starts like all others; one that only looks like it doesn't.
+    await desk.startChat({ prompt: "hi", pick: { ...pick, model: "good/model" } });
+    expect(got.pop()).toMatchObject({ environmentId: "env_home", permissionMode: "full", apart: false });
+    await desk.startChat({ prompt: "hi", pick: { ...pick, model: "good/model-2" } });
+    expect(got.pop()).toMatchObject({ environmentId: "env_own", apart: true });
     s.fake.spawn = async () => Promise.reject(new Error("No such model"));
     await expect(desk.startChat({ prompt: "hi", pick })).rejects.toThrow(/No such model/);
     expect(dropped).toEqual(["env_own"]);
@@ -379,7 +385,7 @@ describe("a chat the user starts", () => {
 
   it("stands on its own in bb's personal project while no chief is set", async () => {
     const s = setup();
-    const desk = new Desk(s.store, s.fake as unknown as Bb, () => ({ chief: "", childModel: "", childReasoning: "", childPermission: "", childTier: "", childProvider: "", apart: new Map() }));
+    const desk = new Desk(s.store, s.fake as unknown as Bb, () => ({ chief: "", childModel: "", childReasoning: "", childPermission: "", childTier: "", childProvider: "", apart: [] }));
     let got: Parameters<Bb["spawn"]>[0] | undefined;
     s.fake.spawn = async (a) => {
       got = a;

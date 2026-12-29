@@ -2,6 +2,7 @@
 // chat, chats started under a task's chat inheriting it, dates becoming cards, failed job runs becoming cards,
 // archived responsible chats handing over to the chief, and answers to questions on cards read back from the chat.
 // bb is reached only through the small `Bb` interface below, so tests can stand in for it.
+import { apartFor, type Apart } from "./apart.js";
 import type { Pick } from "./chat-model.js";
 import { Conflict, Invalid, MAX_TITLE, NotFound, Store, type Actor, type Card, type ItemAnswer, type TaskRow, text } from "./store.js";
 import { MAX_WRITTEN } from "./limits.js";
@@ -58,8 +59,8 @@ export type Settings = {
   childPermission: string;
   childTier: string;
   childProvider: string;
-  /** Providers whose chats get an empty folder of their own, without the chief's rules and the user's own words; with the permission mode for them, if one is set. */
-  apart: Map<string, string>;
+  /** Whose chats get an empty folder of their own (src/apart.ts). */
+  apart: Apart;
 };
 
 const q = (s: string) => `“${s.replace(/[“”]/g, '"')}”`;
@@ -411,7 +412,8 @@ export class Desk {
     if (!prompt) throw new Invalid("--prompt is empty: the new chat needs its first message.");
     const task = this.store.createTask(args.task, args.by);
     const s = this.settings();
-    const apart = !args.environment && s.apart.has(args.provider ?? s.childProvider);
+    const rule = args.environment ? undefined : apartFor(s.apart, args.provider ?? s.childProvider, args.model ?? s.childModel);
+    const apart = !!rule;
     let folder: string | null = null;
     const spawn = async (parent: string | null) => {
       if (apart) folder ??= await this.bb.ownFolder(task.title);
@@ -424,7 +426,7 @@ export class Desk {
         prompt: `${prompt}\n\n(This chat is responsible for the task ${q(task.title)}, ${task.id}, in Desk.)`,
         model: args.model ?? s.childModel,
         reasoningLevel: args.reasoning ?? s.childReasoning,
-        permissionMode: args.permission ?? ((apart && s.apart.get(args.provider ?? s.childProvider)) || s.childPermission),
+        permissionMode: args.permission ?? (rule?.mode || s.childPermission),
         serviceTier: args.tier ?? s.childTier,
         providerId: args.provider ?? s.childProvider,
         taskId: task.id,
@@ -477,8 +479,9 @@ export class Desk {
     const title = rawTitle.slice(0, 200);
     const s = this.settings();
     const provider = args.pick?.providerId ?? s.childProvider;
-    const apart = s.apart.has(provider);
-    let permissionMode = (apart && s.apart.get(provider)) || s.childPermission;
+    const rule = apartFor(s.apart, provider, args.pick?.model ?? s.childModel);
+    const apart = !!rule;
+    let permissionMode = rule?.mode || s.childPermission;
     // The usual mode, where the chosen provider knows it; else that provider's own default.
     if (args.pick && provider !== s.childProvider && permissionMode && !(await this.bb.modes(provider)).includes(permissionMode)) permissionMode = "";
     const folder = apart ? await this.bb.ownFolder(title) : null;

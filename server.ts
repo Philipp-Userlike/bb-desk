@@ -5,6 +5,7 @@
 import { PluginCliError, experimental_BbHttpError as BbHttpError, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { Conflict, Invalid, NotFound, Store } from "./src/store.js";
+import { readApart } from "./src/apart.js";
 import { chatDefault, chatModelName, type ChatDefaults } from "./src/chat-model.js";
 import { Desk, PERSONAL_PROJECT, Unsure, linkForNewChat, shortName, type Automation, type AutomationRun, type Bb, type Settings, type ThreadInfo, type TimelineRow } from "./src/desk.js";
 import { deskCli } from "./src/cli.js";
@@ -66,14 +67,14 @@ export default async function plugin(bb: BbPluginApi) {
     childPermission: { type: "string", label: "Permission mode for those chats (empty: bb's default)", default: "" },
     childTier: { type: "string", label: "Service tier for those chats (empty: bb's default)", default: "" },
     childProvider: { type: "string", label: "Provider for those chats (empty: bb's default)", default: "" },
-    apartProviders: { type: "string", label: "Providers whose chats get an empty folder of their own, without the chief's rules and your own words for agents, when started from Desk (one per line: provider id, or provider id|permission mode)", default: "" },
+    apartProviders: { type: "string", label: "Providers whose chats get an empty folder of their own, without the chief's rules and your own words for agents, when started from Desk (one per line: provider id|permission mode|models that start like all others, separated by commas; the last two may be left out)", default: "" },
     reconcile: { type: "boolean", label: "Every 10 minutes, hand tasks and cards of archived or missing chats to the chief (off only on a test copy whose chats don't exist)", default: true },
   });
   let cfg = await settings.get();
   settings.onChange((next) => {
     cfg = { ...cfg, ...(next as typeof cfg) };
   });
-  const deskSettings = (): Settings => ({ chief: cfg.chief.trim(), childModel: cfg.childModel, childReasoning: cfg.childReasoning, childPermission: cfg.childPermission, childTier: cfg.childTier, childProvider: cfg.childProvider, apart: new Map(cfg.apartProviders.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => l.split("|").map((x) => x.trim())).map(([id, mode]) => [id!, mode ?? ""])) });
+  const deskSettings = (): Settings => ({ chief: cfg.chief.trim(), childModel: cfg.childModel, childReasoning: cfg.childReasoning, childPermission: cfg.childPermission, childTier: cfg.childTier, childProvider: cfg.childProvider, apart: readApart(cfg.apartProviders) });
   const lines = (t: string) => t.split("\n").map((l) => l.trim()).filter(Boolean);
   const instructions = new Instructions(() => ({
     sessionsDir: cfg.claudeSessions,
@@ -495,7 +496,7 @@ export default async function plugin(bb: BbPluginApi) {
       const s = deskSettings();
       const chief = s.chief ? await api.thread(s.chief) : null;
       const environmentId = chief?.environmentId ?? null;
-      return { pick: await chatDefault(bb.sdk, s, { projectId: chief?.projectId ?? PERSONAL_PROJECT, environmentId }), environmentId, apart: [...s.apart.keys()] };
+      return { pick: await chatDefault(bb.sdk, s, { projectId: chief?.projectId ?? PERSONAL_PROJECT, environmentId }), environmentId, apart: s.apart };
     }),
     chatModel: ({ threadId }) => plain(() => chatModelName(bb.sdk, threadId)),
     chatLinks: () => chatLinks(store, deskSettings().chief),

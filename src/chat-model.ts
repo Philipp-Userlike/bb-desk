@@ -1,11 +1,12 @@
 // Which provider and model a chat runs on: what "+" starts with when the user chooses nothing, and the name shown over an open chat.
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import type { Apart } from "./apart.js";
 import type { Settings } from "./desk.js";
 
 /** What the user picks in bb's own picker, sent on to bb as it is. */
 export type Pick = { providerId: string; model: string; reasoningLevel: string; serviceTier?: string };
 /** `environmentId`: the chief's folder, some providers list their models by folder. `apart`: see Settings.apart. */
-export type ChatDefaults = { pick: Pick; environmentId: string | null; apart: string[] };
+export type ChatDefaults = { pick: Pick; environmentId: string | null; apart: Apart };
 export type ChatModelName = { model: string; reasoning: string | null };
 
 type Sdk = BbPluginApi["sdk"];
