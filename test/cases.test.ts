@@ -90,3 +90,34 @@ it("facts and rows to decide are kept apart on a card", () => {
   expect(c.items).toEqual([{ label: "Find 1", detail: "20 €" }]);
   expect(store.createCard({ task: t.id, title: "d" }, "thr_a").facts).toEqual([]);
 });
+
+describe("ways of sorting, and how a case is described to the user", () => {
+  const a = () => add({ confirmed: true });
+  it("a case is described without its text or approval changing", () => {
+    const c = a();
+    im.setCase(c.id, { tests: "Does it ask?", short: "You asked." }, "a");
+    expect(im.caseList()[0]).toMatchObject({ tests: "Does it ask?", short: "You asked.", text: OLD, verdict: "approved" });
+    expect(() => im.setCase(c.id, {}, "a")).toThrow("Nothing to change");
+  });
+  it("several ways at once; the same way again replaces it whole, and what is left out is named", () => {
+    const [x, y] = [a(), a()];
+    expect(im.sortCases({ way: "Way 1", areas: [{ name: "Area A", cases: [x.id] }, { name: "Area C" }] }, "a").missing).toEqual([y.id]);
+    im.sortCases({ way: "Way 2", areas: [{ name: "Area X", cases: [x.id, y.id] }] }, "a");
+    im.sortCases({ way: "Way 1", areas: [{ name: "Area B", cases: [y.id, x.id] }] }, "a");
+    expect(im.ways()).toMatchObject([{ way: "Way 1", areas: [{ name: "Area B" }] }, { way: "Way 2", areas: [{ name: "Area X" }] }]);
+    im.removeWay("Way 1", "a");
+    expect(im.caseList()[0]!.areas).toEqual(["Area X"]);
+    expect(im.cases()).toHaveLength(2);
+  });
+  it("a new case needs an area from every way; a wrong file writes nothing", () => {
+    const c = a();
+    im.sortCases({ way: "Way 1", areas: [{ name: "Area A", cases: [c.id] }] }, "a");
+    im.sortCases({ way: "Way 2", areas: [{ name: "Area X" }] }, "a");
+    expect(() => add({ areas: ["area a"] })).toThrow("Way 2: “Area X”");
+    expect(() => add({ areas: ["Area Q"] })).toThrow("No area “Area Q”");
+    expect(add({ areas: ["Area A", "Area X"] }).id).toBeTruthy();
+    expect(() => im.sortCases({ way: "Way 1", areas: [{ name: "A", cases: [c.id] }, { name: "B", cases: [c.id] }] }, "a")).toThrow("two areas");
+    expect(() => im.sortCases({ way: "Way 1", areas: [{ name: "Area X" }] }, "a")).toThrow("its own name");
+    expect(im.ways()[0]!.areas[0]!.name).toBe("Area A");
+  });
+});

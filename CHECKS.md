@@ -76,6 +76,8 @@ A release is reviewed against this file. `npm test` checks what code can check w
 38. Only collecting runs by itself. Cases and changes are written after the user decided them. Desk applies nothing.
 39. A finding that went wrong names where: you, setup, tooling, harness or model. A case's stored text is never changed.
 40. A case counts only when the user approved it. Until then it is a draft. What is stored for an answer never changes with its words (`VERDICT_WORDS`).
+40a. Cases are sorted into areas, in one or more ways the user switches between. Desk brings no ways and no areas, in code, guide or tests: they are the user's, and without any the cases are one plain list; an area nothing covers yet is on the screen too. An opened case starts with what it tests and what happened, told to the user; the text an agent gets is folded behind it, unchanged. A case can't be added without its areas and these lines.
+40b. The filter over the cases never hides the one that is open, and a replaced case is only under "Old versions", never counted as a case.
 
 ## Voice app (optional)
 41. Only technical data, never text: only listed fields are kept, anything else becomes "other".

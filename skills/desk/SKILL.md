@@ -373,8 +373,11 @@ bb desk finding add --mark +|- --title "…" [--what "…"] [--how "…"] [--why
 bb desk finding set find_… [--title …] [--what …] [--how …] [--why …] [--proposed …] [--unknown …] [--level …]
 bb desk finding card --finding find_… [--finding find_… …] [--title …] [--how …] [--why …] [--proposed …] [--unknown …]
 bb desk finding list [--limit N]
-bb desk case add    --mark +|- --title "…" [--situation "…"] [--fact "…"] [--happened "…"] [--other "…"] [--expected "…"]
+bb desk case add    --mark +|- --title "…" --area "…" --tests "…" --short "…" [--situation "…"] [--fact "…"] [--happened "…"] [--other "…"] [--expected "…"]
                    [--date "30 Oct 2026"] [--level …] [--finding find_… …] [--replaces case_…] [--approved]
+bb desk case set    case_… [--area "…"] [--tests "…"] [--short "…"]
+bb desk case areas                                   # the ways the cases are sorted, their areas and cases
+bb desk case sort   --file /abs/sorting.json | --remove "way"
 bb desk case approve case_… [--no]
 bb desk case list
 bb desk change log  --title "…" --where "the chief's rules" [--before "…"] --after "…" [--why "…"] [--finding …] [--case …]
@@ -403,6 +406,15 @@ bb desk improve show
   should have come out), `--date`. A missing part shows as missing, except `--other` on a + case: nothing went wrong there, so it is
   only shown if given. Older cases that hold these as labelled lines in
   their situation are shown split; their text isn't changed.
+- `--area`, `--tests` and `--short` are how the user finds and understands a case without remembering the moment: where it
+  belongs (`--area`, repeatable: one area from each way of sorting in `case areas`, judged by what the case tests), what it tests in one plain line, and what
+  happened back then in two or three sentences, told to them ("You asked …"). They stand first when the user opens the case; the
+  text an agent gets is folded behind them. `case set` changes only these three.
+- `case sort` writes one way of sorting whole: `{"way": "…", "areas": [{"name": "…", "about": "…", "cases": ["case_…"]}]}`,
+  the form `case areas` prints. The same `way` again replaces it, so areas can be renamed and cases moved in one step. The
+  user switches between the ways on the screen. An area without cases stays there as something nothing covers yet.
+  Desk brings no ways and no areas: what they are is the user's to say. Until there is one, the cases are one plain list and
+  `--area` isn't needed. To rename, merge or move: print `case areas`, change the text, give it back with `case sort`.
 - The user answers each case in Improve > Cases: approve, not like this, talk about it, and can undo. "Approve" is only
   stored. "Not like this" and "talk about it" reach the improvement chat as the user's message with their words (the chief,
   if that chat is gone), and so does taking them back. Until it is approved a case is a draft; only an approved one counts

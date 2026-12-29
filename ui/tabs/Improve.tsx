@@ -8,7 +8,7 @@ import { useState } from "react";
 import type { ImproveView } from "../../src/improve";
 import { cn, ErrorLine, when } from "../bits.js";
 import { useLive, useNav } from "../data.js";
-import { CaseBody, CaseSign } from "./CaseBody.js";
+import { CaseBody, CaseSign, type Case } from "./CaseBody.js";
 import { draftIds } from "../drafts.js";
 import { openWeb } from "../filelink.js";
 import { loc } from "../route.js";
@@ -18,6 +18,15 @@ const VIEWS: { id: View; label: string }[] = [
   { id: "findings", label: "Findings" },
   { id: "cases", label: "Cases" },
   { id: "changes", label: "Changes" },
+];
+/** The filters over Cases, by the user's answer. A replaced case isn't one of them: its new version is the one that counts. */
+const FILTERS = [
+  { id: "all", label: "All", has: (c: Case) => !c.replacedBy },
+  { id: "approved", label: "Approved", has: (c: Case) => c.verdict === "right" && !c.replacedBy },
+  { id: "drafts", label: "Drafts", has: (c: Case) => !c.verdict && !c.replacedBy },
+  { id: "talk", label: "To talk about", has: (c: Case) => c.verdict === "talk" && !c.replacedBy },
+  { id: "not", label: "Not like this", has: (c: Case) => c.verdict === "not right" && !c.replacedBy },
+  { id: "old", label: "Old versions", has: (c: Case) => !!c.replacedBy },
 ];
 const LEVEL: Record<string, string> = { you: "you", setup: "setup", tooling: "tooling", harness: "harness", model: "model" };
 
@@ -44,6 +53,9 @@ export function Improve() {
   // A case the user had begun to answer is open again after a reload, with the user's words.
   const [open, setOpen] = useState<string | null>(() => draftIds("case")[0] ?? null);
   const d = live.data;
+  const filter = FILTERS.find((f) => f.id === here.params.f) ?? FILTERS[0]!;
+  const setFilter = (id: string) => nav.go(loc("improve", [], { v: "cases", ...(here.params.s ? { s: here.params.s } : {}), ...(id === "all" ? {} : { f: id }) }), { replace: true });
+  // The open case stays in the list whatever the filter, so an answer doesn't take it away under the thumb.
   const toggle = (id: string) => setOpen((o) => (o === id ? null : id));
   const openLink = (l: string) => {
     const m = /^(thr_[A-Za-z0-9]+)/.exec(l);
@@ -60,7 +72,7 @@ export function Improve() {
           {VIEWS.map((v) => (
             <button key={v.id} type="button" role="tab" aria-selected={view === v.id} onClick={() => setView(v.id)} className={cn("h-10 flex-1 rounded-full border text-sm font-semibold", view === v.id ? "border-foreground bg-foreground text-background" : "text-muted-foreground hover:bg-accent")}>
               {v.label}
-              {d ? <span className="ml-1 font-normal opacity-70">{v.id === "findings" ? d.findings.length : v.id === "cases" ? d.cases.length : d.changes.length}</span> : null}
+              {d ? <span className="ml-1 font-normal opacity-70">{v.id === "findings" ? d.findings.length : v.id === "cases" ? d.cases.filter((c) => !c.replacedBy).length : d.changes.length}</span> : null}
             </button>
           ))}
           <button type="button" aria-label="Talk about improving" disabled={!d?.chat} onClick={() => d?.chat && nav.openChat(d.chat)} className="flex size-10 shrink-0 items-center justify-center rounded-full bg-blue-600 text-white disabled:opacity-50">
@@ -74,6 +86,17 @@ export function Improve() {
               Try again
             </button>
           </ErrorLine>
+        ) : null}
+        {d && view === "cases" && d.cases.length ? (
+          <div className="flex gap-1.5 overflow-x-auto px-3 pt-2.5 [scrollbar-width:none]" role="group" aria-label="Which cases">
+            {FILTERS.map((f) => ({ ...f, n: d.cases.filter(f.has).length }))
+              .filter((f) => f.n || f.id === "all" || f.id === "approved" || f.id === filter.id)
+              .map((f) => (
+                <button key={f.id} type="button" aria-pressed={filter.id === f.id} onClick={() => setFilter(f.id)} className={cn("h-9 shrink-0 rounded-full px-3 text-[13px] font-medium", filter.id === f.id ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent/60")}>
+                  {f.label} <span className="font-normal opacity-70">{f.n}</span>
+                </button>
+              ))}
+          </div>
         ) : null}
         {!d ? (
           !live.error ? <div className="px-4 py-8 text-sm text-muted-foreground">Reading…</div> : null
@@ -98,11 +121,7 @@ export function Improve() {
                   </Row>
                 ))
               : view === "cases"
-                ? d.cases.map((c) => (
-                    <Row key={c.id} open={open === c.id} onTap={() => toggle(c.id)} mark={c.mark} title={c.title} meta={null} sign={<CaseSign c={c} />} dim={!!c.replacedBy}>
-                      <CaseBody c={c} all={d.cases} findings={d.findings} onOpen={setOpen} onFinding={(id) => { setView("findings"); setOpen(id); }} />
-                    </Row>
-                  ))
+                ? <Cases d={d} has={filter.has} all={filter.id === "all"} way={here.params.s} onWay={(s) => nav.go(loc("improve", [], { ...here.params, s }), { replace: true })} key={`${filter.id} ${here.params.s ?? ""}`} open={open} onTap={toggle} onOpen={setOpen} onFinding={(id) => { setView("findings"); setOpen(id); }} />
                 : d.changes.map((c) => (
                     <Row key={c.id} open={open === c.id} onTap={() => toggle(c.id)} title={c.title} meta={<>{c.part} · {day(c.at)}</>}>
                       {c.why ? <Field k="Why">{c.why}</Field> : null}
@@ -120,6 +139,77 @@ export function Improve() {
         )}
       </div>
     </div>
+  );
+}
+
+/** The cases under their areas. All: the areas closed, as the overview of what is covered and what isn't; with a filter: its cases, areas open. */
+function Cases({ d, has, all, way, onWay, open, onTap, onOpen, onFinding }: { d: ImproveView; has: (c: Case) => boolean; all: boolean; way?: string; onWay: (way: string) => void; open: string | null; onTap: (id: string) => void; onOpen: (id: string) => void; onFinding: (id: string) => void }) {
+  const [flipped, setFlipped] = useState<string[]>([]);
+  // The open case stays in the list whatever the filter, so an answer doesn't take it away under the thumb.
+  const shown = d.cases.filter((c) => has(c) || c.id === open);
+  const ways = [...new Set(d.areas.map((a) => a.way))];
+  const now = ways.find((w) => w === way) ?? ways[0];
+  const mine = d.areas.filter((a) => a.way === now);
+  const areaOf = (c: Case): string => mine.find((a) => c.areas.includes(a.id))?.id ?? (c.replacedBy ? areaOf(d.cases.find((x) => x.id === c.replacedBy)!) : "");
+  const areas = [...mine, { id: "", name: "No area yet", about: null }].map((a) => ({ ...a, cases: shown.filter((c) => areaOf(c) === a.id) }));
+  const most = Math.max(1, ...areas.map((a) => a.cases.length));
+  const row = (c: Case) => (
+    <Row key={c.id} open={open === c.id} onTap={() => onTap(c.id)} mark={c.mark} title={c.tests ?? c.title} meta={null} sign={<CaseSign c={c} />} dim={!!c.replacedBy}>
+      <CaseBody c={c} all={d.cases} findings={d.findings} onOpen={onOpen} onFinding={onFinding} />
+    </Row>
+  );
+  if (!d.cases.length) return null;
+  const flip = (a: { id: string; cases: Case[] }, isOpen: boolean) => {
+    if (isOpen && a.cases.some((c) => c.id === open)) onTap(open!); // closing the area closes its open case too
+    setFlipped((f) => (isOpen === all ? f.filter((x) => x !== a.id) : [...f, a.id]));
+  };
+  if (!shown.length) return <li className="px-4 py-6 text-sm text-muted-foreground">No case here.</li>;
+  if (!d.areas.length) return <>{shown.map(row)}</>;
+  const none = areas.filter((a) => a.id && !d.cases.some((c) => areaOf(c) === a.id));
+  return (
+    <>
+      {ways.length > 1 ? (
+        <li className="px-4 py-2">
+          <label className="flex items-center gap-2 text-[13px] text-muted-foreground">
+            Sorted by
+            <select value={now} onChange={(e) => onWay(e.target.value)} className="h-9 min-w-0 flex-1 rounded-lg border bg-background px-2 text-[14px] font-medium text-foreground">
+              {ways.map((w) => <option key={w}>{w}</option>)}
+            </select>
+          </label>
+        </li>
+      ) : null}
+      {areas.filter((a) => a.cases.length).map((a) => {
+        const isOpen = (all ? flipped.includes(a.id) : !flipped.includes(a.id)) || a.cases.some((c) => c.id === open);
+        const ok = a.cases.filter((c) => c.verdict === "right").length;
+        return (
+          <li key={a.id || "none"}>
+            <button type="button" aria-expanded={isOpen} onClick={() => flip(a, isOpen)} className="flex w-full items-start gap-3 bg-muted/40 px-4 py-3 text-left hover:bg-accent/50">
+              <span className="min-w-0 flex-1">
+                <span className="flex items-baseline gap-2">
+                  <span className="min-w-0 flex-1 text-[16px] font-semibold leading-snug">{a.name}</span>
+                  <span className="shrink-0 text-[13px] text-muted-foreground">{all ? <><b className="text-[15px] font-semibold text-foreground">{a.cases.length}</b>{ok ? ` · ${ok} approved` : ""}</> : a.cases.length}</span>
+                </span>
+                {a.about && (all || isOpen) ? <span className="block text-[13px] leading-snug text-muted-foreground">{a.about}</span> : null}
+                {all ? (
+                  <span className="mt-1.5 flex h-1.5 gap-0.5" aria-hidden>
+                    {ok ? <span className="rounded-full bg-emerald-600" style={{ width: `${(ok / most) * 100}%` }} /> : null}
+                    {a.cases.length > ok ? <span className="rounded-full bg-muted-foreground/35" style={{ width: `${((a.cases.length - ok) / most) * 100}%` }} /> : null}
+                  </span>
+                ) : null}
+              </span>
+              <ChevronDown className={cn("mt-1 size-4 shrink-0 text-muted-foreground transition-transform", isOpen && "rotate-180")} />
+            </button>
+            {isOpen ? <ul className="divide-y border-t">{a.cases.map(row)}</ul> : null}
+          </li>
+        );
+      })}
+      {all && none.length ? (
+        <li className="px-4 py-3">
+          <div className="text-[13px] font-semibold text-muted-foreground">No case yet about</div>
+          <ul className="mt-1 space-y-1 text-[14px] leading-snug">{none.map((a) => <li key={a.id}>{a.name}{a.about ? <span className="text-muted-foreground">: {a.about}</span> : null}</li>)}</ul>
+        </li>
+      ) : null}
+    </>
   );
 }
 

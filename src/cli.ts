@@ -15,6 +15,20 @@ import { leftForDesk, unknownAnswers } from "./screen.js";
 
 const out = (v: unknown) => ({ exitCode: 0, stdout: JSON.stringify(v, null, 2) + "\n" });
 
+/** A JSON object from a file on the bb server. */
+async function jsonFile(path: string): Promise<Record<string, unknown>> {
+  if (!isAbsolute(path)) throw new Invalid(`--file needs an absolute path (got "${path}").`);
+  const s = await readFile(path, "utf8").catch((e: Error) => { throw new Invalid(`${path} couldn't be read: ${e.message}`); });
+  let v: unknown;
+  try {
+    v = JSON.parse(s);
+  } catch (e) {
+    throw new Invalid(`${path} isn't valid JSON: ${(e as Error).message}`);
+  }
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw new Invalid(`${path} must hold one JSON object.`);
+  return v as Record<string, unknown>;
+}
+
 /** Store errors become CLI errors with a code agents can read. */
 async function guard<T>(f: () => Promise<T> | T): Promise<T> {
   try {
@@ -626,14 +640,48 @@ export function deskCli(desk: Desk, oldChats: () => Promise<unknown>, library: (
           expected: { type: "string", description: "What should, or should not, come out" },
           level: { type: "string", description: `Who was responsible: ${LEVELS.join(", ")}` },
           finding: { type: "string", repeatable: true, description: "find_… it came from (repeatable)" },
+          area: { type: "string", repeatable: true, description: "Where it belongs: one area from each way of sorting (`case areas`), judged by what the case tests" },
+          tests: { type: "string", description: "What it tests, for the user: one plain line they understand without remembering the moment (at most 200 characters)", required: true },
+          short: { type: "string", description: "The moment, told to the user in two or three plain sentences (at most 600 characters)", required: true },
           approved: { type: "boolean", description: "The user approved it as a case" },
           confirmed: { type: "boolean", description: "The older word for --approved" },
         },
         async run({ options }, ctx) {
           return guard(() => {
-            const c = improve.addCase({ mark: options.mark, title: options.title, situation: options.situation, fact: options.fact, happened: options.happened, other: options.other, moment: options.date, replaces: options.replaces, expected: options.expected, level: options.level, findings: options.finding, confirmed: options.approved === true || options.confirmed === true }, by(ctx));
+            const c = improve.addCase({ mark: options.mark, title: options.title, situation: options.situation, fact: options.fact, happened: options.happened, other: options.other, moment: options.date, replaces: options.replaces, areas: options.area ?? [], tests: options.tests, short: options.short, expected: options.expected, level: options.level, findings: options.finding, confirmed: options.approved === true || options.confirmed === true }, by(ctx));
             desk["bb"].changed();
             return out({ ok: true, case: { ...c, verdict: verdictForAgents(c.verdict) }, ...(c.verdict ? {} : { buttonsOnACardAskingAboutIt: CASE_BUTTONS }) });
+          });
+        },
+      }),
+      "case set": cliCommand({
+        summary: "Change how a case is described to the user: its area, what it tests, the moment in short. The case itself never changes, so an approval stays.",
+        positionals: [{ name: "case", description: "case_…", required: true }],
+        options: { area: { type: "string", repeatable: true, description: "An area from `case areas`; it moves there within that way of sorting" }, tests: { type: "string", description: "What it tests, one plain line" }, short: { type: "string", description: "The moment in two or three plain sentences" } },
+        async run({ options, positionals }, ctx) {
+          return guard(() => {
+            const c = improve.setCase(positionals.case, { areas: options.area, tests: options.tests, short: options.short }, by(ctx));
+            desk["bb"].changed();
+            return out({ ok: true, case: { id: c.id, title: c.title, areas: improve.caseList().find((x) => x.id === c.id)?.areas, tests: c.tests, short: c.short } });
+          });
+        },
+      }),
+      "case areas": cliCommand({
+        summary: "The ways the cases are sorted for the user, each with its areas and their cases. An area without cases shows what nothing covers yet.",
+        async run() {
+          return guard(() => out(improve.ways()));
+        },
+      }),
+      "case sort": cliCommand({
+        summary: "Sort the cases in one more way, or replace a way of sorting whole (same \"way\"): --file with { way, areas: [{ name, about, cases }] }, the form `case areas` prints. The answer names the cases it leaves out.",
+        options: { file: { type: "string", description: "Absolute path of the JSON file on the bb server" }, remove: { type: "string", description: "Take this way of sorting away (the cases stay)" } },
+        async run({ options }, ctx) {
+          return guard(async () => {
+            if (!options.file === !options.remove) throw new Invalid("Give either --file or --remove.");
+            if (options.remove) improve.removeWay(options.remove, by(ctx));
+            const r = options.file ? improve.sortCases(await jsonFile(options.file), by(ctx)) : { removed: options.remove };
+            desk["bb"].changed();
+            return out({ ok: true, ...r });
           });
         },
       }),

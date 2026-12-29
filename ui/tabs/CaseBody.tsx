@@ -86,12 +86,19 @@ export function CaseBody({ c, all, findings, onOpen, onFinding }: { c: Case; all
 
   return (
     <div className="space-y-3">
-      <Part k="What happened" v={c.situation} />
+      {c.tests ? <div className="text-[13px] text-muted-foreground">{c.title}</div> : null}
+      {c.short ? <Part k="The moment, in short" v={c.short} /> : <Part k="What happened" v={c.situation} />}
       {c.happened || c.situation ? <Part k={c.mark === "+" ? "What went right" : "Where it went wrong"} v={c.happened} /> : null}
       {c.fact ? <Part k="What decides it" v={c.fact} /> : null}
       {/* Nothing went wrong in a + case, so there another choice is extra, not missing. */}
       {c.other || c.mark === "-" ? <Part k="What else was possible" v={c.other} /> : null}
       <Part k="What should have come out" v={c.expected} />
+      {c.short && c.situation ? (
+        <details className="rounded-xl border px-3 py-2">
+          <summary className="cursor-pointer text-[13px] font-semibold text-muted-foreground">The exact text an agent gets in the test</summary>
+          <div className="mt-2 whitespace-pre-wrap text-[13px]">{c.situation}</div>
+        </details>
+      ) : null}
       <div className="text-xs text-muted-foreground">{[c.moment, c.level ? `level proposed by the agent: ${c.level}` : null].filter(Boolean).join(" · ")}</div>
       {c.findings.map((id) => {
         const f = findings.find((x) => x.id === id);

@@ -13,7 +13,8 @@ export const LEVELS = ["you", "setup", "tooling", "harness", "model"] as const;
 export type Level = (typeof LEVELS)[number];
 
 export type FindingRow = { id: string; mark: Mark; title: string; what: string | null; how: string | null; why_responsible: string | null; proposed: string | null; unknown: string | null; level: Level | null; place: string | null; happened_at: number | null; link: string | null; ref: string | null; card_id: string | null; found_at: number; found_by: string | null };
-export type CaseRow = { id: string; mark: Mark; title: string; situation: string | null; expected: string | null; level: Level | null; findings: string; confirmed: number; created_at: number; created_by: string | null; verdict: Verdict | null; verdict_words: string | null; verdict_at: number | null; verdict_told: string | null; fact: string | null; happened: string | null; other: string | null; moment: string | null; replaces: string | null };
+export type CaseRow = { id: string; mark: Mark; title: string; situation: string | null; expected: string | null; level: Level | null; findings: string; confirmed: number; created_at: number; created_by: string | null; verdict: Verdict | null; verdict_words: string | null; verdict_at: number | null; verdict_told: string | null; fact: string | null; happened: string | null; other: string | null; moment: string | null; replaces: string | null; tests: string | null; short: string | null };
+export type AreaRow = { id: string; way: string; name: string; about: string | null; n: number };
 export type ChangeRow = { id: string; title: string; part: string; before: string | null; after: string | null; why: string | null; chat: string | null; findings: string; cases: string; at: number; by: string | null };
 
 const mark = (v: string): Mark => {
@@ -242,7 +243,7 @@ export class Improve {
   cases(): CaseRow[] {
     return this.db.prepare(`SELECT * FROM cases ORDER BY created_at DESC`).all() as CaseRow[];
   }
-  addCase(input: { mark: string; title: string; situation?: string | null; expected?: string | null; level?: string | null; findings?: string[]; confirmed?: boolean; fact?: string | null; happened?: string | null; other?: string | null; moment?: string | null; replaces?: string | null }, by: Actor): CaseRow {
+  addCase(input: { mark: string; title: string; situation?: string | null; expected?: string | null; level?: string | null; findings?: string[]; confirmed?: boolean; fact?: string | null; happened?: string | null; other?: string | null; moment?: string | null; replaces?: string | null; areas?: string[]; tests?: string | null; short?: string | null }, by: Actor): CaseRow {
     const title = text(input.title, "The case's title", 200);
     if (!title) throw new Invalid("A case needs a title (--title).");
     const fs = ids(input.findings, "find", "--finding");
@@ -254,11 +255,102 @@ export class Improve {
       if (newer) throw new Conflict(`“${old.title}” is already replaced by “${newer.title}” (${newer.id}); replace that one.`);
       if (old.verdict === "right") throw new Conflict(`The user approved “${old.title}”; an approved case isn't replaced.`);
     }
-    const row: CaseRow = { id: newId("case"), mark: mark(input.mark), title, situation: text(input.situation ?? null, "--situation", 4000), expected: text(input.expected ?? null, "--expected", 4000), level: level(input.level), findings: JSON.stringify(fs), confirmed: input.confirmed ? 1 : 0, created_at: this.now(), created_by: by, verdict: input.confirmed ? "right" : null, verdict_words: null, verdict_at: input.confirmed ? this.now() : null, verdict_told: null, fact: text(input.fact ?? null, "--fact", 2000), happened: text(input.happened ?? null, "--happened", 4000), other: text(input.other ?? null, "--other", 4000), moment: text(input.moment ?? null, "--date", 60), replaces };
+    const row: CaseRow = { id: newId("case"), mark: mark(input.mark), title, situation: text(input.situation ?? null, "--situation", 4000), expected: text(input.expected ?? null, "--expected", 4000), level: level(input.level), findings: JSON.stringify(fs), confirmed: input.confirmed ? 1 : 0, created_at: this.now(), created_by: by, verdict: input.confirmed ? "right" : null, verdict_words: null, verdict_at: input.confirmed ? this.now() : null, verdict_told: null, fact: text(input.fact ?? null, "--fact", 2000), happened: text(input.happened ?? null, "--happened", 4000), other: text(input.other ?? null, "--other", 4000), moment: text(input.moment ?? null, "--date", 60), replaces, tests: text(input.tests ?? null, "--tests", 200), short: text(input.short ?? null, "--short", 600) };
+    const areas = input.areas ? this.mustAreas(input.areas, true) : [];
     const cols = Object.keys(row) as (keyof CaseRow)[];
     this.db.prepare(`INSERT INTO cases (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`).run(...cols.map((k) => row[k]));
+    for (const a of areas) this.putInArea(row.id, a);
     this.store.log("case", `Case: “${title}”`, by);
     return row;
+  }
+  /** What helps the user find and read a case. The case itself (what an agent gets, what should come out) can't be changed, so an approval stays true. */
+  setCase(id: string, input: { areas?: string[]; tests?: string; short?: string }, by: Actor): CaseRow {
+    const c = this.mustCase(id);
+    const set: Partial<CaseRow> = {};
+    const areas = this.mustAreas(input.areas ?? [], false);
+    if (input.tests !== undefined) set.tests = text(input.tests, "--tests", 200);
+    if (input.short !== undefined) set.short = text(input.short, "--short", 600);
+    const cols = Object.keys(set) as (keyof CaseRow)[];
+    if (!cols.length && !areas.length) throw new Invalid("Nothing to change: give --area, --tests or --short. The case itself stays as it is; a new version is a new case with --replaces.");
+    if (cols.length) this.db.prepare(`UPDATE cases SET ${cols.map((k) => `${k} = ?`).join(", ")} WHERE id = ?`).run(...cols.map((k) => set[k] ?? null), c.id);
+    for (const a of areas) this.putInArea(c.id, a);
+    this.store.log("case", `Case described (${[...cols, ...areas.map((a) => a.name)].join(", ")}): “${c.title}”`, by);
+    return this.mustCase(c.id);
+  }
+
+  // -------------------------------------------------------------- areas: what the cases cover, in one or more ways of sorting
+  areas(): AreaRow[] {
+    return this.db.prepare(`SELECT * FROM case_areas ORDER BY n`).all() as AreaRow[];
+  }
+  private sorted() {
+    return this.db.prepare(`SELECT s.case_id, s.area_id, a.name, a.way FROM case_sorted s JOIN case_areas a ON a.id = s.area_id ORDER BY a.n`).all() as { case_id: string; area_id: string; name: string; way: string }[];
+  }
+  private putInArea(id: string, a: AreaRow) {
+    this.db.prepare(`DELETE FROM case_sorted WHERE case_id = ? AND area_id IN (SELECT id FROM case_areas WHERE way = ?)`).run(id, a.way);
+    this.db.prepare(`INSERT INTO case_sorted (case_id, area_id) VALUES (?, ?)`).run(id, a.id);
+  }
+  /** Areas by name; `every`: one of each way of sorting is needed (a new case, so that no overview goes out of date). */
+  mustAreas(names: string[], every: boolean): AreaRow[] {
+    const all = this.areas(), ways = [...new Set(all.map((a) => a.way))];
+    const list = (w: string) => `${w}: ${all.filter((a) => a.way === w).map((a) => `“${a.name}”`).join(", ")}`;
+    const got = names.map((v) => {
+      const a = all.find((x) => x.name.toLowerCase() === v.trim().toLowerCase());
+      if (!a) throw new Invalid(`No area “${v.trim()}”. ${ways.length ? `There are, ${ways.map(list).join("; ")}.` : "There is none yet (bb desk case sort)."}`);
+      return a;
+    });
+    for (const w of ways) {
+      const n = got.filter((a) => a.way === w).length;
+      if (n > 1) throw new Invalid(`One area at most from each way of sorting; “${w}” got ${n}.`);
+      if (every && !n) throw new Invalid(`Which area is this case in? --area, one from each way of sorting. Missing, ${list(w)}. Judge it by what the case tests.`);
+    }
+    return got;
+  }
+  /** One way of sorting, whole: its areas with their cases. The same name again replaces it, so names and sorting can change in one step. */
+  sortCases(input: { way?: unknown; areas?: unknown }, by: Actor): { way: string; areas: number; sorted: number; missing: string[] } {
+    const way = text(typeof input.way === "string" ? input.way : null, "way", 60);
+    if (!way) throw new Invalid('The file needs "way": how these areas sort the cases, in a few words the user reads after “Sorted by”.');
+    if (!Array.isArray(input.areas) || !input.areas.length) throw new Invalid('The file needs "areas": [{ "name", "about", "cases": ["case_…"] }].');
+    const others = this.areas().filter((a) => a.way !== way), seen = new Set<string>(), names = new Set(others.map((a) => a.name.toLowerCase()));
+    const known = new Set(this.cases().map((c) => c.id));
+    const rows = input.areas.map((a: { name?: unknown; about?: unknown; cases?: unknown }, i) => {
+      const name = text(typeof a?.name === "string" ? a.name : null, `areas[${i}].name`, 60);
+      if (!name) throw new Invalid(`areas[${i}] has no name.`);
+      if (names.has(name.toLowerCase())) throw new Conflict(`Two areas are called “${name}”; every area needs its own name, also across ways of sorting.`);
+      names.add(name.toLowerCase());
+      const cases = ids((a.cases ?? []) as string[], "case", `areas[${i}].cases`);
+      for (const c of cases) {
+        if (!known.has(c)) throw new Invalid(`areas[${i}] (“${name}”): no case ${c}.`);
+        if (seen.has(c)) throw new Invalid(`${c} is in two areas; a case lies in one.`);
+        seen.add(c);
+      }
+      return { name, about: text(typeof a.about === "string" ? a.about : null, `areas[${i}].about`, 300), cases };
+    });
+    const ways = [...new Set(this.areas().map((a) => a.way))];
+    const at = ways.includes(way) ? this.areas().find((a) => a.way === way)!.n : (Math.floor((this.areas().at(-1)?.n ?? -1000) / 1000) + 1) * 1000;
+    this.db.transaction(() => {
+      this.dropWay(way);
+      rows.forEach((r, i) => {
+        const id = newId("area");
+        this.db.prepare(`INSERT INTO case_areas (id, way, name, about, n) VALUES (?, ?, ?, ?, ?)`).run(id, way, r.name, r.about, at + i);
+        for (const c of r.cases) this.db.prepare(`INSERT INTO case_sorted (case_id, area_id) VALUES (?, ?)`).run(c, id);
+      });
+      this.store.log("case", `Cases sorted by “${way}”: ${rows.map((r) => `${r.name} (${r.cases.length})`).join(", ")}`, by);
+    })();
+    const all = this.cases();
+    return { way, areas: rows.length, sorted: seen.size, missing: all.filter((c) => !seen.has(c.id) && !all.some((x) => x.replaces === c.id)).map((c) => c.id) };
+  }
+  private dropWay(way: string): number {
+    this.db.prepare(`DELETE FROM case_sorted WHERE area_id IN (SELECT id FROM case_areas WHERE way = ?)`).run(way);
+    return this.db.prepare(`DELETE FROM case_areas WHERE way = ?`).run(way).changes;
+  }
+  removeWay(way: string, by: Actor) {
+    if (!this.db.transaction(() => this.dropWay(way))()) throw new Invalid(`No way of sorting “${way}”. There are: ${[...new Set(this.areas().map((a) => `“${a.way}”`))].join(", ") || "none"}.`);
+    this.store.log("case", `Way of sorting cases removed: “${way}”`, by);
+  }
+  /** Every way of sorting with its areas and cases, in the form `sortCases` takes back. */
+  ways() {
+    const s = this.sorted(), areas = this.areas();
+    return [...new Set(areas.map((a) => a.way))].map((way) => ({ way, areas: areas.filter((a) => a.way === way).map((a) => ({ name: a.name, about: a.about, cases: s.filter((x) => x.area_id === a.id).map((x) => x.case_id) })) }));
   }
   confirmCase(id: string, confirmed: boolean, by: Actor): CaseRow {
     const c = this.mustCase(id);
@@ -300,8 +392,8 @@ export class Improve {
   }
   /** For agents: every case with the user's verdict and what it replaces. */
   caseList() {
-    const all = this.cases();
-    return all.map((c) => ({ ...c, findings: JSON.parse(c.findings) as string[], verdict: verdictForAgents(c.verdict), ...caseParts(c), text: c.situation, created_at: new Date(c.created_at).toISOString(), verdict_at: c.verdict_at ? new Date(c.verdict_at).toISOString() : null, replacedBy: all.find((x) => x.replaces === c.id)?.id ?? null }));
+    const all = this.cases(), sorted = this.sorted();
+    return all.map((c) => ({ ...c, areas: sorted.filter((s) => s.case_id === c.id).map((s) => s.name), findings: JSON.parse(c.findings) as string[], verdict: verdictForAgents(c.verdict), ...caseParts(c), text: c.situation, created_at: new Date(c.created_at).toISOString(), verdict_at: c.verdict_at ? new Date(c.verdict_at).toISOString() : null, replacedBy: all.find((x) => x.replaces === c.id)?.id ?? null }));
   }
 
   // -------------------------------------------------------------- changelog
@@ -325,12 +417,14 @@ export class Improve {
 
   /** Everything the Improve screen shows. */
   view() {
+    const sorted = this.sorted();
     const f = this.findings();
     return {
       chat: this.setting("chat"),
       task: this.setting("task"),
       findings: f.map((x) => ({ id: x.id, mark: x.mark, title: x.title, what: x.what, how: x.how, whyResponsible: x.why_responsible, proposed: x.proposed, unknown: x.unknown, level: x.level, place: x.place, happenedAt: x.happened_at, link: x.link, cardId: x.card_id, foundAt: x.found_at })),
-      cases: this.cases().map((c, _i, all) => ({ id: c.id, mark: c.mark, title: c.title, ...caseParts(c), expected: c.expected, level: c.level, findings: JSON.parse(c.findings) as string[], verdict: c.verdict, words: c.verdict_words, verdictAt: c.verdict_at, replaces: c.replaces, replacedBy: all.find((x) => x.replaces === c.id)?.id ?? null, createdAt: c.created_at })),
+      areas: this.areas().map((a) => ({ id: a.id, way: a.way, name: a.name, about: a.about })),
+      cases: this.cases().map((c, _i, all) => ({ id: c.id, areas: sorted.filter((s) => s.case_id === c.id).map((s) => s.area_id), tests: c.tests, short: c.short, mark: c.mark, title: c.title, ...caseParts(c), expected: c.expected, level: c.level, findings: JSON.parse(c.findings) as string[], verdict: c.verdict, words: c.verdict_words, verdictAt: c.verdict_at, replaces: c.replaces, replacedBy: all.find((x) => x.replaces === c.id)?.id ?? null, createdAt: c.created_at })),
       changes: this.changes().map((c) => ({ id: c.id, title: c.title, part: c.part, before: c.before, after: c.after, why: c.why, chat: c.chat, findings: JSON.parse(c.findings) as string[], cases: JSON.parse(c.cases) as string[], at: c.at })),
     };
   }

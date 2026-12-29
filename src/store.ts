@@ -308,6 +308,13 @@ export const MIGRATIONS: string[] = [
   `CREATE INDEX usage_log_session ON usage_log(session)`,
   // Chats the user started themselves with + in the Chat tab: their first message is the user's, and they take no task from above.
   `CREATE TABLE own_chats (id TEXT PRIMARY KEY, at INTEGER NOT NULL)`,
+  // How cases are sorted for the user, in one or more ways at once: each way is a set of
+  // areas, and a case lies in at most one area per way. An area without cases shows what nothing covers yet. Desk brings none of its own.
+  `CREATE TABLE case_areas (id TEXT PRIMARY KEY, way TEXT NOT NULL, name TEXT NOT NULL, about TEXT, n INTEGER NOT NULL)`,
+  `CREATE TABLE case_sorted (case_id TEXT NOT NULL, area_id TEXT NOT NULL, PRIMARY KEY (case_id, area_id))`,
+  // What a case tests in one line, and the moment in short, told to the user. The case itself stays as it was.
+  `ALTER TABLE cases ADD COLUMN tests TEXT`,
+  `ALTER TABLE cases ADD COLUMN short TEXT`,
 ];
 
 /** A plain migrator with bb.storage.migrate's semantics, for tests and tools that open the db directly. */
