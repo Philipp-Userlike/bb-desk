@@ -5,18 +5,19 @@
 // waiting (answered elsewhere, taken back) isn't held on screen: the next one shows.
 // Later (at the top left of every card, away from its answers and from Next) puts a card in "For later": not counted,
 // not in Next, no message to anyone. The list is under the inbox in the sheet of all cards, one tap from the bottom
-// bar, and on the empty inbox. A card opened from it is answered as usual; "To inbox" is where Later was.
+// bar, and on the empty inbox. Under it are the cards the user answered, each opening the chat its answer went to: the
+// reply is there. An open card has that chat beside Later. A card opened from For later is answered as usual; "To inbox" is where Later was.
 import { experimental_useSidebarThreads as useSidebarThreads } from "@get-bb/plugin-sdk/app";
 import { scrollBeside } from "../mouse.js";
 import { Markdown } from "../Md.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { AskView, CardFull, CardView, InboxView } from "../../src/views";
-import { MAX_WRITTEN } from "../../src/limits.js";
+import type { AnsweredView, AskView, CardFull, CardView, InboxView } from "../../src/views";
+import { ANSWERED_PAGE, MAX_WRITTEN } from "../../src/limits.js";
 import { AlertBox, ErrorLine, TITLE, TooLong, ago, cn, dueInfo, isLong, when } from "../bits.js";
 import { TapError, dropAsk, errText, keepAsk, keptAsks, settleRequest, tapCall, useDeskRpc, useLive, useNav, withTimeout } from "../data.js";
 import { loc, locKey } from "../route.js";
-import { ChevronDown, ChevronRight, Clock, FileText, Inbox as InboxIcon } from "lucide-react";
+import { ChevronDown, ChevronRight, Clock, FileText, Inbox as InboxIcon, MessageCircle } from "lucide-react";
 import { DueSign, LaterSign, PrioFlag } from "../signs.js";
 import { PageFrame, type JsonValue, type Mark, type PageStore } from "../page/Page.js";
 import { CardFace } from "../card/CardFace.js";
@@ -37,6 +38,8 @@ const dropCard = (id: string) => ["card:", "rows:", "screen:", "fields:card:", "
 const putBack = (id: string, title: string, text: string) => writeDraft(`card:${id}`, { text: joined(text, draftOf(id)?.text), title });
 type Flash = { text: string; tone: "ok" | "info" };
 
+/** A tap in the one-line status line: its tap area reaches over the line's own height, which stays as it is. */
+const LINE_BTN = "relative z-20 shrink-0 px-1 font-semibold text-blue-600 underline-offset-2 after:absolute after:-inset-x-3 after:-bottom-1.5 after:-top-4 after:content-[''] hover:underline disabled:opacity-50 dark:text-blue-400";
 /** One look for every answer button (options, draft buttons, group Send / All N: No, Ask / Send as answer): the app
  * suggests no answer, so no button is stronger than another. Size and layout may differ; outline, weight and colour don't. */
 const ANSWER_BTN = "rounded-full border border-foreground/50 px-4 text-sm font-semibold hover:bg-accent disabled:opacity-40";
@@ -576,12 +579,12 @@ export function Inbox() {
       {orphan ? <Orphan key={orphan} draft={draftOf(orphan)!} onDrop={() => dropDraft(`card:${orphan}`)} /> : null}
       {/* One line of fixed height, always there: a short note, or how the user's last answer is going. Its text changes
           (being sent → reached / queued / came back) without moving anything. */}
-      <StatusLine flash={flash} last={last} chief={nav.chief} moved={moved} onUndo={() => moved && void move(moved, false)} busy={moving} />
+      <StatusLine flash={flash} last={last} chief={nav.chief} onChat={nav.openChat} moved={moved} onUndo={() => moved && void move(moved, false)} busy={moving} />
       {/* One bar: All, the answer field, Next in one row while the user isn't typing; while the user types (or has text), the
           field takes the full width above All and Next. The field is always the same element (focus is kept), and
           All / Next keep focus in it on tap, so nothing jumps between the user's press and their release. */}
       <div className={cn("relative z-10 flex shrink-0 flex-wrap items-end gap-2 border-t bg-card px-2 py-2", (more || screenMore) && "border-t-foreground/30 shadow-[0_-10px_14px_-6px_rgba(0,0,0,0.55)]")}>
-        <button type="button" className="order-1 min-h-10 shrink-0 rounded-full border px-3 text-sm font-medium hover:bg-accent disabled:opacity-40" disabled={!total && !later.length} onMouseDown={(e) => e.preventDefault()} onClick={() => nav.openOverlay("all")} aria-label={`All cards (${total})`}>
+        <button type="button" className="order-1 min-h-10 shrink-0 rounded-full border px-3 text-sm font-medium hover:bg-accent disabled:opacity-40" onMouseDown={(e) => e.preventDefault()} onClick={() => nav.openOverlay("all")} aria-label={`All cards (${total})`}>
           ☰ {position ? `${position}/${total}` : total}
         </button>
         {later.length ? (
@@ -667,7 +670,7 @@ function Orphan({ draft, onDrop }: { draft: CardDraft; onDrop: () => void }) {
 }
 
 /** The fixed status line above the answer bar (one line, fixed height, cut with … ; nothing under it ever moves). */
-function StatusLine({ flash, last, chief, moved, onUndo, busy }: { flash: Flash | null; last: Outgoing | null; chief: string; moved: { title: string; at: number } | null; onUndo: () => void; busy: boolean }) {
+function StatusLine({ flash, last, chief, onChat, moved, onUndo, busy }: { flash: Flash | null; last: Outgoing | null; chief: string; onChat: (id: string) => void; moved: { title: string; at: number } | null; onUndo: () => void; busy: boolean }) {
   const chat = (to: string | null) => (to === chief ? "the chief" : "its chat");
   let text = "";
   let tone = "text-muted-foreground";
@@ -678,8 +681,7 @@ function StatusLine({ flash, last, chief, moved, onUndo, busy }: { flash: Flash 
     return (
       <div className="flex h-6 shrink-0 items-center gap-2 px-3 text-xs font-medium text-muted-foreground" role="status" aria-live="polite">
         <span className="min-w-0 truncate">For later: “{moved.title}”</span>
-        {/* The tap area reaches over the line's own height, which stays as it is. */}
-        <button type="button" disabled={busy} onClick={onUndo} className="relative z-20 shrink-0 px-1 font-semibold text-blue-600 underline-offset-2 after:absolute after:-inset-x-3 after:-bottom-1.5 after:-top-4 after:content-[''] hover:underline disabled:opacity-50 dark:text-blue-400">
+        <button type="button" disabled={busy} onClick={onUndo} className={LINE_BTN}>
           Undo
         </button>
       </div>
@@ -697,9 +699,16 @@ function StatusLine({ flash, last, chief, moved, onUndo, busy }: { flash: Flash 
     else if (last.state === "unsure") [text, tone] = [`Not confirmed by bb, ${next}: ${last.what} ${on}`, "text-amber-700 dark:text-amber-300"];
     else text = `Taken back by its agent: “${last.title}”`;
   }
+  // Where the answer went: the reply will be there.
+  const to = !flash && last && (last.state === "sent" || last.state === "queued") ? last.to : null;
   return (
-    <div className={cn("h-6 shrink-0 truncate px-3 text-xs font-medium leading-6", tone)} role="status" aria-live="polite">
-      {text}
+    <div className={cn("flex h-6 shrink-0 items-center gap-2 px-3 text-xs font-medium", tone)} role="status" aria-live="polite">
+      <span className="min-w-0 truncate">{text}</span>
+      {to ? (
+        <button type="button" onClick={() => onChat(to)} className={LINE_BTN}>
+          Open chat
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -712,7 +721,70 @@ function Empty({ later, onPick }: { later: CardView[]; onPick: (id: string) => v
         <div className="text-sm text-muted-foreground">New cards appear here as agents write them.</div>
       </div>
       {later.length ? <LaterList cards={later} current={null} onPick={onPick} /> : null}
+      <AnsweredList />
     </>
+  );
+}
+
+/** The cards the user answered, newest first: under the inbox in the sheet of all cards, and on the empty inbox. A tap opens the chat the answer went to. */
+function AnsweredList() {
+  const rpc = useDeskRpc();
+  const nav = useNav();
+  const live = useLive((r) => r.call("cardsAnswered", {}) as Promise<AnsweredView[]>, [], 60_000);
+  const [older, setOlder] = useState<AnsweredView[]>([]);
+  const [end, setEnd] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const newest = live.data ?? [];
+  const all = [...newest, ...older.filter((o) => !newest.some((n) => n.id === o.id))];
+  const more = async () => {
+    const last = all[all.length - 1];
+    if (busy || !last) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const r = (await withTimeout(rpc.call("cardsAnswered", { before: { at: last.at, id: last.id } }), 20_000, "reading the answered cards")) as AnsweredView[];
+      setOlder((o) => [...o, ...r]);
+      if (r.length < ANSWERED_PAGE) setEnd(true);
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const failed = error ?? live.error;
+  if (!all.length && !failed) return null;
+  return (
+    <section aria-label="Answered" className="border-t">
+      <h3 className="flex h-11 items-center gap-1.5 px-4 text-[15px] font-semibold">
+        <MessageCircle className="size-4 text-muted-foreground" /> Answered
+      </h3>
+      {failed ? <ErrorLine className="mx-3 mb-2">Couldn't read the cards you answered: {failed}</ErrorLine> : null}
+      <ul className="divide-y border-t">
+        {all.map((c) => {
+          const chat = c.chat ?? nav.chief;
+          return (
+            <li key={c.id}>
+              <button type="button" disabled={!chat} title="Open its chat" className="flex min-h-14 w-full items-center gap-2 px-4 py-2 text-left hover:bg-accent disabled:hover:bg-transparent" onClick={() => nav.openChat(chat)}>
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="line-clamp-2 text-[15px] font-medium">{c.title}</span>
+                  <span className="flex min-w-0 gap-1.5 text-xs text-muted-foreground">
+                    <span className="truncate">You: {c.answer}</span>
+                    <span className="shrink-0">· {ago(c.at)}</span>
+                  </span>
+                </span>
+                {chat ? <ChevronRight className="size-4 shrink-0 text-muted-foreground" /> : null}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {newest.length >= ANSWERED_PAGE && !end ? (
+        <button type="button" disabled={busy} onClick={() => void more()} className="min-h-11 px-4 text-sm font-medium text-blue-600 disabled:opacity-50 dark:text-blue-400">
+          {busy ? "Reading…" : "Older"}
+        </button>
+      ) : null}
+    </section>
   );
 }
 
@@ -766,6 +838,8 @@ function CardScreen({ card, position, total, text, setText, onAsking, composerSl
   const [checking, setChecking] = useState<string | null>(null);
   // Where the answer went (answerTo, once known), else where it goes; the chief when no chat is set.
   const target = card.answerTo ?? card.responsible ?? card.taskResponsible ?? nav.chief;
+  /** The chat behind the card, for the button beside Later ("" while the chief isn't known, or none is set). */
+  const chatOf = card.unsure?.chat ?? target;
   /** The group row opened over the card (its full detail and the same ✓/✕), or null. */
   // A sheet over the card: back closes it. In the address as ?o=item-<row number>.
   const itemMatch = nav.tab === "inbox" ? /^item-(\d+)$/.exec(nav.here.overlay ?? "") : null;
@@ -904,13 +978,19 @@ function CardScreen({ card, position, total, text, setText, onAsking, composerSl
             {card.forLater ? <InboxIcon className="size-3.5" /> : <Clock className="size-3.5" />} {card.forLater ? "To inbox" : "Later"}
           </button>
         )}
+        {chatOf ? (
+          <button type="button" className="flex min-h-8 shrink-0 items-center gap-1 rounded-full border px-2.5 font-medium text-foreground/80 hover:bg-accent" onMouseDown={(e) => e.preventDefault()} onClick={() => nav.openChat(chatOf)} title={chatOf === nav.chief ? "Open the chief's chat: your answers to this card go there" : "Open the chat behind this card"}>
+            <MessageCircle className="size-3.5" /> Chat
+          </button>
+        ) : null}
         <button type="button" className="min-h-8 min-w-0 truncate rounded-md text-left font-medium text-foreground/80 hover:underline" onClick={() => nav.openTask(card.taskId)} title="Open its task">
           {card.taskTitle}
         </button>
         <span className="ml-auto flex shrink-0 items-center gap-1.5">
           {card.priority === "now" ? <PrioFlag p="now" /> : null}
           {due ? <span className={cn("rounded-full border px-2 py-0.5", due.passed && "border-red-500 text-red-700 dark:text-red-300")}><DueSign due={card.due!} /></span> : null}
-          <span title={`${card.arrivedAt ? `arrived ${new Date(card.arrivedAt).toLocaleString()}, ` : ""}card written ${new Date(card.createdAt).toLocaleString()}`}>{ago(card.arrivedAt ?? card.createdAt)}</span>
+          {/* With a due date the line is full on a phone: the date says more than the age. */}
+          <span className={cn(due && !nav.wide && "hidden")} title={`${card.arrivedAt ? `arrived ${new Date(card.arrivedAt).toLocaleString()}, ` : ""}card written ${new Date(card.createdAt).toLocaleString()}`}>{ago(card.arrivedAt ?? card.createdAt)}</span>
           {screen && plain === null && !card.unsure ? (
             <button type="button" disabled={disabled} className="-mr-1.5 min-h-8 rounded-full px-2 hover:bg-accent disabled:opacity-40" onMouseDown={(e) => e.preventDefault()} onClick={() => answer(text.trim() ? { kind: "dismiss", reason: text.trim() } : { kind: "dismiss" }, "dismiss")} title={text.trim() ? "Dismiss, with what you wrote as the reason" : "The card leaves the inbox"}>
               Dismiss
@@ -1307,6 +1387,7 @@ function AllCards({ cards, later, atLater, current, skipped, onPick, onClose }: 
             <LaterList cards={later} current={current} onPick={onPick} />
           </div>
         ) : null}
+        <AnsweredList />
       </div>
     </div>
   );

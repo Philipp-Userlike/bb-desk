@@ -3,6 +3,7 @@
 import type { AskRow, Card, EventRow, ProblemRow, ResultRow, Kept, Store, TaskRow } from "./store.js";
 import { composeNotes } from "./store.js";
 import type { KFile, KTree } from "./knowledge.js";
+import { mask } from "./instructions.js";
 
 export type AskView = { id: string; text: string; at: number; status: AskRow["status"]; delivery: string | null; answer: string | null; answeredAt: number | null; error: string | null; thread: string | null; seen: boolean };
 export type CardView = {
@@ -59,6 +60,8 @@ export type CardView = {
 export type CardFull = CardView & { page: string | null; pageSent: { text: string; at: number; delivery?: string }[]; pageSaved: unknown };
 /** What the Inbox shows: the cards waiting, in the user's order, and their "For later" list. */
 export type InboxView = { waiting: CardView[]; later: CardView[] };
+/** A card the user answered, as one line: what they said, and the chat it went to (null: the chief). */
+export type AnsweredView = { id: string; title: string; answer: string; at: number; chat: string | null };
 export type TaskSummary = {
   id: string;
   title: string;
@@ -185,6 +188,12 @@ export function cardView(store: Store, c: Card, task?: TaskRow): CardView {
     asks,
     answerReady: asks.some((a) => a.status === "answered" && !a.seen),
   };
+}
+
+export function answeredView(c: Card & { task: TaskRow }): AnsweredView {
+  // Keys the user pasted as an answer are hidden before the text is cut, so half of one never shows.
+  const said = mask(c.answer ?? "").replace(/\s+/g, " ").trim();
+  return { id: c.id, title: c.title, answer: said.length > 160 ? `${said.slice(0, 159)}…` : said, at: c.answered_at!, chat: c.answer_to ?? c.responsible ?? c.task.responsible };
 }
 
 /** `light`: how the card stands, without its page's HTML (asked for again and again while an answer is on its way). */

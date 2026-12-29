@@ -1,6 +1,7 @@
 // The Chat tab: bb's real chat (ThreadChat) for the chat the user last had open, under one small header for switching
 // chats: ☰ for all chats (on a wide screen they are the left column), ‹ from the chief back to the chat before.
 // Which chat was open last is kept on Desk's server, so a reload or another device opens the same one.
+import { ChatModel } from "../chat/ChatModel.js";
 import { ThreadChat, experimental_useSidebarThreads as useSidebarThreads, useSdk } from "@get-bb/plugin-sdk/app";
 import { Archive, ChevronLeft, Menu, MoreHorizontal, Plus, Star } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -207,7 +208,10 @@ export function Chat() {
         ) : null}
         <div className="flex min-w-0 flex-1 items-center gap-1 px-1 py-1">
           {isChief ? <Star className="size-3.5 shrink-0 fill-current text-amber-500" aria-label="the chief" /> : null}
-          <span className="min-w-0 break-words text-[14px] font-semibold leading-tight">{thread?.displayTitle ?? (isChief ? "Chief of staff" : current ? "Chat" : "")}</span>
+          <span className="min-w-0 break-words text-[14px] font-semibold leading-tight [&>span]:font-normal">
+            {thread?.displayTitle ?? (isChief ? "Chief of staff" : current ? "Chat" : "")}
+            {current && thread ? <ChatModel threadId={current} status={activeThread?.status} /> : null}
+          </span>
         </div>
         <ClaudeLimits onOpen={openUsage} />
         {!nav.wide && !creating ? (

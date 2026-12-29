@@ -5,7 +5,8 @@
 import { PluginCliError, experimental_BbHttpError as BbHttpError, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { Conflict, Invalid, NotFound, Store } from "./src/store.js";
-import { Desk, Unsure, linkForNewChat, shortName, type Automation, type AutomationRun, type Bb, type Settings, type ThreadInfo, type TimelineRow } from "./src/desk.js";
+import { chatDefault, chatModelName, type ChatDefaults } from "./src/chat-model.js";
+import { Desk, PERSONAL_PROJECT, Unsure, linkForNewChat, shortName, type Automation, type AutomationRun, type Bb, type Settings, type ThreadInfo, type TimelineRow } from "./src/desk.js";
 import { deskCli } from "./src/cli.js";
 import { rpcContract } from "./src/rpc.js";
 import { once, requestRef, requestState } from "./src/once.js";
@@ -24,7 +25,8 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cardFull, cardView, chatLinks, eventView, problemView, taskDetail, taskSummary, tasksView, type InboxView, type JobsView, type Overview } from "./src/views.js";
+import { ANSWERED_PAGE } from "./src/limits.js";
+import { answeredView, cardFull, cardView, chatLinks, eventView, problemView, taskDetail, taskSummary, tasksView, type InboxView, type JobsView, type Overview } from "./src/views.js";
 
 export default async function plugin(bb: BbPluginApi) {
   // bb's data folder: this plugin's database lies in <data folder>/plugins/desk/.
@@ -64,13 +66,14 @@ export default async function plugin(bb: BbPluginApi) {
     childPermission: { type: "string", label: "Permission mode for those chats (empty: bb's default)", default: "" },
     childTier: { type: "string", label: "Service tier for those chats (empty: bb's default)", default: "" },
     childProvider: { type: "string", label: "Provider for those chats (empty: bb's default)", default: "" },
+    apartProviders: { type: "string", label: "Providers whose chats get an empty folder of their own, without the chief's rules and your own words for agents, when started from Desk (one per line: provider id, or provider id|permission mode)", default: "" },
     reconcile: { type: "boolean", label: "Every 10 minutes, hand tasks and cards of archived or missing chats to the chief (off only on a test copy whose chats don't exist)", default: true },
   });
   let cfg = await settings.get();
   settings.onChange((next) => {
     cfg = { ...cfg, ...(next as typeof cfg) };
   });
-  const deskSettings = (): Settings => ({ chief: cfg.chief.trim(), childModel: cfg.childModel, childReasoning: cfg.childReasoning, childPermission: cfg.childPermission, childTier: cfg.childTier, childProvider: cfg.childProvider });
+  const deskSettings = (): Settings => ({ chief: cfg.chief.trim(), childModel: cfg.childModel, childReasoning: cfg.childReasoning, childPermission: cfg.childPermission, childTier: cfg.childTier, childProvider: cfg.childProvider, apart: new Map(cfg.apartProviders.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => l.split("|").map((x) => x.trim())).map(([id, mode]) => [id!, mode ?? ""])) });
   const lines = (t: string) => t.split("\n").map((l) => l.trim()).filter(Boolean);
   const instructions = new Instructions(() => ({
     sessionsDir: cfg.claudeSessions,
@@ -184,11 +187,20 @@ export default async function plugin(bb: BbPluginApi) {
         ...(a.reasoningLevel ? { reasoningLevel: a.reasoningLevel } : {}),
         ...(a.permissionMode ? { permissionMode: a.permissionMode } : {}),
         ...(a.serviceTier ? { serviceTier: a.serviceTier } : {}),
-        ...(a.taskId || a.skipInherit ? { pluginMetadata: { ...(a.taskId ? { task: a.taskId } : {}), ...(a.skipInherit ? { skipInherit: true } : {}) } } : {}),
+        ...(a.taskId || a.skipInherit || a.apart ? { pluginMetadata: { ...(a.apart ? { apart: true } : {}), ...(a.taskId ? { task: a.taskId } : {}), ...(a.skipInherit ? { skipInherit: true } : {}) } } : {}),
       } as never)) as unknown as Record<string, unknown>;
       const t = (r && "thread" in r && r.thread ? r.thread : r) as Record<string, unknown>;
       if (!t?.id) throw new Error(`bb didn't return the new chat's id (${JSON.stringify(r).slice(0, 200)})`);
       return String(t.id);
+    },
+    async ownFolder(name) {
+      return (await bb.sdk.environments.experimental_create({ projectId: PERSONAL_PROJECT, name: name.slice(0, 80), hold: "user", wait: true })).id;
+    },
+    async dropFolder(environmentId) {
+      await bb.sdk.environments.delete({ environmentId });
+    },
+    async modes(providerId) {
+      return (await bb.sdk.providers.list()).find((p) => p.id === providerId)?.capabilities.permissionModes ?? [];
     },
     async timeline(threadId, older) {
       const r = (await bb.sdk.threads.timeline({ threadId, segmentLimit: 12, deferContent: true, ...(older ? { beforeAnchorId: older.anchorId, beforeAnchorSeq: older.anchorSeq } : {}) } as never)) as unknown as { rows?: TimelineRow[]; timelinePage?: { olderCursor?: { anchorId: string; anchorSeq: number } | null } };
@@ -405,6 +417,7 @@ export default async function plugin(bb: BbPluginApi) {
       changed();
       return cardView(store, c);
     }),
+    cardsAnswered: ({ before }) => store.answeredCards(before, ANSWERED_PAGE).map(answeredView),
     card: ({ id, light }) => plain(() => cardFull(store, store.mustCard(id), light)),
     cardImage: ({ id, key }) => plain(() => {
       const i = store.cardImage(id, key);
@@ -477,7 +490,14 @@ export default async function plugin(bb: BbPluginApi) {
     }),
     taskTell: ({ id, text, requestId }) => tap(requestId, "taskTell", requestRef(id, text), () => desk.tellTask(id, text)),
     jobs: () => readJobs(),
-    chatCreate: ({ title, prompt, requestId }) => tap(requestId, "chatCreate", requestRef("new-chat", { title: title ?? "", prompt }), () => desk.startChat({ title, prompt })),
+    chatCreate: ({ title, prompt, pick, requestId }) => tap(requestId, "chatCreate", requestRef("new-chat", { title: title ?? "", prompt, ...(pick ? { pick } : {}) }), () => desk.startChat({ title, prompt, pick })),
+    chatDefaults: () => plain(async (): Promise<ChatDefaults> => {
+      const s = deskSettings();
+      const chief = s.chief ? await api.thread(s.chief) : null;
+      const environmentId = chief?.environmentId ?? null;
+      return { pick: await chatDefault(bb.sdk, s, { projectId: chief?.projectId ?? PERSONAL_PROJECT, environmentId }), environmentId, apart: [...s.apart.keys()] };
+    }),
+    chatModel: ({ threadId }) => plain(() => chatModelName(bb.sdk, threadId)),
     chatLinks: () => chatLinks(store, deskSettings().chief),
     lastChat: async () => ({ threadId: ((await bb.storage.kv.get<string>("lastChat")) ?? null) as string | null }),
     chatList: ({ before }) => plain(() => {
@@ -713,15 +733,16 @@ export default async function plugin(bb: BbPluginApi) {
   bb.agents.configure((ctx) => {
     if (!cfg.tellAgents) return { tools: [], skills: [] };
     const threadId = ctx.thread.id;
+    const apart = ctx.pluginMetadata.apart === true;
     let task = store.chatTask(threadId) ?? null;
     const seeded = typeof ctx.pluginMetadata.task === "string" ? store.task(ctx.pluginMetadata.task) : undefined;
     if (!task && seeded) task = seeded;
-    if (!task && ctx.thread.parentThreadId) task = store.chatTask(ctx.thread.parentThreadId) ?? null;
+    if (!task && !apart && ctx.thread.parentThreadId) task = store.chatTask(ctx.thread.parentThreadId) ?? null;
     const responsibleFor = store.tasks().filter((t) => t.responsible === threadId).map((t) => ({ id: t.id, title: t.title }));
     return {
       tools: [],
       skills: ["desk", "desk-cards", "findings"],
-      instructions: agentText({ chief: deskSettings().chief, thread: threadId, task, topic: task ? store.topicOf(task) : null, responsible: !!task && task.responsible === threadId, responsibleFor }) + ownWords.text(),
+      instructions: agentText({ chief: deskSettings().chief, thread: threadId, task, topic: task ? store.topicOf(task) : null, responsible: !!task && task.responsible === threadId, responsibleFor }) + (apart ? "" : ownWords.text()),
     };
   });
 

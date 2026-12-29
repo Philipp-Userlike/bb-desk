@@ -2,6 +2,7 @@
 // chat, chats started under a task's chat inheriting it, dates becoming cards, failed job runs becoming cards,
 // archived responsible chats handing over to the chief, and answers to questions on cards read back from the chat.
 // bb is reached only through the small `Bb` interface below, so tests can stand in for it.
+import type { Pick } from "./chat-model.js";
 import { Conflict, Invalid, MAX_TITLE, NotFound, Store, type Actor, type Card, type ItemAnswer, type TaskRow, text } from "./store.js";
 import { MAX_WRITTEN } from "./limits.js";
 
@@ -37,7 +38,12 @@ export type TimelineCursor = { anchorId: string; anchorSeq: number };
 export interface Bb {
   thread(id: string): Promise<ThreadInfo | null>;
   send(threadId: string, text: string): Promise<"sent" | "queued">;
-  spawn(args: { projectId: string; environmentId: string | null; parentThreadId: string | null; title: string; prompt: string; model: string; reasoningLevel: string; permissionMode: string; serviceTier: string; providerId: string; taskId?: string; skipInherit?: boolean }): Promise<string>;
+  spawn(args: { projectId: string; environmentId: string | null; parentThreadId: string | null; title: string; prompt: string; model: string; reasoningLevel: string; permissionMode: string; serviceTier: string; providerId: string; taskId?: string; skipInherit?: boolean; apart?: boolean }): Promise<string>;
+  /** A new empty folder for one chat, in bb's personal project: its environment id. A chat started below another takes that one's folder unless it is given one. */
+  ownFolder(name: string): Promise<string>;
+  dropFolder(environmentId: string): Promise<void>;
+  /** The permission modes a provider knows. */
+  modes(providerId: string): Promise<string[]>;
   /** One page of a chat's timeline, newest first page without a cursor; `older` reads the page before it. */
   timeline(threadId: string, older?: TimelineCursor | null): Promise<{ rows: TimelineRow[]; older: TimelineCursor | null }>;
   automations(): Promise<Automation[]>;
@@ -52,12 +58,14 @@ export type Settings = {
   childPermission: string;
   childTier: string;
   childProvider: string;
+  /** Providers whose chats get an empty folder of their own, without the chief's rules and the user's own words; with the permission mode for them, if one is set. */
+  apart: Map<string, string>;
 };
 
 const q = (s: string) => `“${s.replace(/[“”]/g, '"')}”`;
 
 /** bb's own id for chats without a project, the same in every bb. */
-const PERSONAL_PROJECT = "proj_personal";
+export const PERSONAL_PROJECT = "proj_personal";
 
 /**
  * What a brand-new chat is linked to. `skip`: the user started it themselves, so it has no task.
@@ -403,20 +411,25 @@ export class Desk {
     if (!prompt) throw new Invalid("--prompt is empty: the new chat needs its first message.");
     const task = this.store.createTask(args.task, args.by);
     const s = this.settings();
-    const spawn = (parent: string | null) =>
-      this.bb.spawn({
-        projectId: caller.projectId,
-        environmentId: args.environment ?? caller.environmentId,
+    const apart = !args.environment && s.apart.has(args.provider ?? s.childProvider);
+    let folder: string | null = null;
+    const spawn = async (parent: string | null) => {
+      if (apart) folder ??= await this.bb.ownFolder(task.title);
+      return this.bb.spawn({
+        projectId: folder ? PERSONAL_PROJECT : caller.projectId,
+        environmentId: folder ?? args.environment ?? caller.environmentId,
+        apart,
         parentThreadId: parent,
         title: args.chatTitle?.trim() || task.title,
         prompt: `${prompt}\n\n(This chat is responsible for the task ${q(task.title)}, ${task.id}, in Desk.)`,
         model: args.model ?? s.childModel,
         reasoningLevel: args.reasoning ?? s.childReasoning,
-        permissionMode: args.permission ?? s.childPermission,
+        permissionMode: args.permission ?? ((apart && s.apart.get(args.provider ?? s.childProvider)) || s.childPermission),
         serviceTier: args.tier ?? s.childTier,
         providerId: args.provider ?? s.childProvider,
         taskId: task.id,
       });
+    };
     let threadId: string;
     let note: string | null = null;
     try {
@@ -453,7 +466,7 @@ export class Desk {
    * stands on its own, in bb's personal project (what bb uses for "no project").
    * The first message is the user's words only. It is not linked to the chief's task.
    */
-  async startChat(args: { title?: string; prompt: string }): Promise<{ thread: string; title: string }> {
+  async startChat(args: { title?: string; prompt: string; pick?: Pick }): Promise<{ thread: string; title: string }> {
     const prompt = args.prompt.trim();
     if (!prompt) throw new Invalid("The new chat needs a first message.");
     text(prompt, "The first message", MAX_WRITTEN);
@@ -463,24 +476,32 @@ export class Desk {
     const rawTitle = args.title?.trim() || prompt.split("\n").find((l) => l.trim()) || "Chat";
     const title = rawTitle.slice(0, 200);
     const s = this.settings();
+    const provider = args.pick?.providerId ?? s.childProvider;
+    const apart = s.apart.has(provider);
+    let permissionMode = (apart && s.apart.get(provider)) || s.childPermission;
+    // The usual mode, where the chosen provider knows it; else that provider's own default.
+    if (args.pick && provider !== s.childProvider && permissionMode && !(await this.bb.modes(provider)).includes(permissionMode)) permissionMode = "";
+    const folder = apart ? await this.bb.ownFolder(title) : null;
     const thread = await this.bb
       .spawn({
-        projectId: chief?.projectId ?? PERSONAL_PROJECT,
-        environmentId: chief?.environmentId ?? null,
+        projectId: folder ? PERSONAL_PROJECT : (chief?.projectId ?? PERSONAL_PROJECT),
+        environmentId: folder ?? chief?.environmentId ?? null,
+        apart,
         parentThreadId: chief?.id ?? null,
         title,
         prompt,
-        model: s.childModel,
-        reasoningLevel: s.childReasoning,
-        permissionMode: s.childPermission,
-        serviceTier: s.childTier,
-        providerId: s.childProvider,
+        model: args.pick?.model ?? s.childModel,
+        reasoningLevel: args.pick?.reasoningLevel ?? s.childReasoning,
+        permissionMode,
+        serviceTier: args.pick ? (args.pick.serviceTier ?? "") : s.childTier,
+        providerId: provider,
         skipInherit: true,
       })
-      .catch((e: unknown) => {
+      .catch(async (e: unknown) => {
         const m = e instanceof Error ? e.message : String(e);
         // bb gave no clear answer, so the chat may exist: said so (the page keeps the user's text apart), never "not started".
         if (e instanceof Unsure || /ECONNRESET|socket hang up|EPIPE|aborted|timed? ?out|didn't return/i.test(m)) throw new Unsure(`${NOT_SURE} the chat was started (${m}). Look in the list before starting it again.`);
+        if (folder) await this.bb.dropFolder(folder).catch(() => undefined); // empty, nothing is lost if it stays
         throw new Invalid(m);
       });
     this.store.markOwnChat(thread);

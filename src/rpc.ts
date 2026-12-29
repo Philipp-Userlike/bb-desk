@@ -21,6 +21,8 @@ export const rpcContract = defineRpcContract({
   inbox: { input: z.null(), output: z.any() },
   /** The same with the user's "For later" list beside it, read in one go so a card is never in both or neither. */
   inboxAll: { input: z.null(), output: z.any() },
+  /** Cards the user answered, newest first (a page; `before` reads on), each with its chat. */
+  cardsAnswered: { input: z.object({ before: z.object({ at: z.number(), id: cardId }).strict().optional() }).strict(), output: z.any() },
   /** Later on a card, and back into the inbox; `kept`: what the user had typed or marked on it. Not an answer. */
   cardLater: {
     input: z.object({ id: cardId, later: z.boolean(), kept: z.object({ text: z.string().max(DOOR), rows: z.record(z.string().max(200), z.enum(["yes", "no"])) }).strict().optional() }).strict(),
@@ -120,9 +122,13 @@ export const rpcContract = defineRpcContract({
   jobs: { input: z.null(), output: z.any() },
   /** A chat the user starts: a child of the chief if there is one, with the message the user wrote. */
   chatCreate: {
-    input: z.object({ title: z.string().max(200).optional(), prompt: z.string().min(1).max(DOOR), requestId }).strict(),
+    input: z.object({ title: z.string().max(200).optional(), prompt: z.string().min(1).max(DOOR), pick: z.object({ providerId: z.string().min(1).max(100), model: z.string().min(1).max(200), reasoningLevel: z.string().min(1).max(40), serviceTier: z.string().min(1).max(40).optional() }).strict().optional(), requestId }).strict(),
     output: z.any(),
   },
+  /** What such a chat runs on when the user chooses nothing, to start the picker with. */
+  chatDefaults: { input: z.null(), output: z.any() },
+  /** The model a chat runs on, by name. */
+  chatModel: { input: z.object({ threadId }).strict(), output: z.any() },
   /** Which task each chat works on, and which tasks each chat is responsible for. */
   chatLinks: { input: z.null(), output: z.any() },
   /** The chat the user last had open (kept on the server, so it survives a reload or another device). */

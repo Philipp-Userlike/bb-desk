@@ -1069,6 +1069,14 @@ export class Store {
     return (this.db.prepare(`SELECT * FROM cards WHERE state NOT IN ('open','sending') ORDER BY COALESCE(answered_at, created_at) DESC LIMIT ?`).all(limit) as CardRow[]).map(toCard);
   }
 
+  /** Cards the user answered, newest first, a page at a time; `before`: the last one of the page before. */
+  answeredCards(before?: { at: number; id: string }, limit = 30): (Card & { task: TaskRow })[] {
+    const rows = this.db
+      .prepare(`SELECT * FROM cards WHERE state = 'answered' AND answered_at IS NOT NULL ${before ? "AND (answered_at < ? OR (answered_at = ? AND id < ?))" : ""} ORDER BY answered_at DESC, id DESC LIMIT ?`)
+      .all(...(before ? [before.at, before.at, before.id] : []), limit) as CardRow[];
+    return rows.map(toCard).map((c) => ({ ...c, task: this.task(c.task_id)! }));
+  }
+
   createCard(input: CardInput, by: Actor): Card {
     const t = this.mustTask(input.task);
     if (t.state === "done") throw new Conflict(`Task ${t.id} is done; reopen it (bb desk task reopen) before putting a card on it.`);

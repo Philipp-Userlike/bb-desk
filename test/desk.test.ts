@@ -43,7 +43,7 @@ function setup() {
     },
     changed() {},
   };
-  const desk = new Desk(store, fake, () => ({ chief: CHIEF, childModel: "m", childReasoning: "medium", childPermission: "full", childTier: "default", childProvider: "claude-code" }) as never);
+  const desk = new Desk(store, fake, () => ({ chief: CHIEF, childModel: "m", childReasoning: "medium", childPermission: "full", childTier: "default", childProvider: "claude-code", apart: new Map() }) as never);
   return { store, fake, desk };
 }
 
@@ -315,6 +315,40 @@ describe("a chat the user starts", () => {
     expect(got!.taskId).toBeUndefined();
   });
 
+  it("runs on what the user picked; a mode that provider doesn't know is left to bb", async () => {
+    const s = setup();
+    s.fake.threads.set(CHIEF, { projectId: "proj_personal", environmentId: "env_home" });
+    let got: Parameters<Bb["spawn"]>[0] | undefined;
+    s.fake.spawn = async (a) => ((got = a), "thr_new");
+    Object.assign(s.fake, { modes: async (p: string) => (p === "small" ? ["accept-edits"] : ["accept-edits", "full"]) });
+    await s.desk.startChat({ prompt: "hi", pick: { providerId: "other", model: "x-1", reasoningLevel: "high" } });
+    expect(got).toMatchObject({ providerId: "other", model: "x-1", reasoningLevel: "high", serviceTier: "", permissionMode: "full", environmentId: "env_home", parentThreadId: CHIEF, apart: false });
+    await s.desk.startChat({ prompt: "hi", pick: { providerId: "small", model: "s", reasoningLevel: "low" } });
+    expect(got!.permissionMode).toBe("");
+  });
+
+  it("a provider set apart never gets the chief's folder, also for a task's chat; without a folder of its own nothing starts", async () => {
+    const s = setup();
+    s.fake.threads.set(CHIEF, { projectId: "proj_x", environmentId: "env_home" });
+    const got: Parameters<Bb["spawn"]>[0][] = [];
+    const dropped: string[] = [];
+    s.fake.spawn = async (a) => (got.push(a), "thr_new");
+    Object.assign(s.fake, { modes: async () => ["accept-edits", "full"], ownFolder: async () => "env_own", dropFolder: async (id: string) => void dropped.push(id) });
+    const desk = new Desk(s.store, s.fake as unknown as Bb, () => ({ chief: CHIEF, childModel: "m", childReasoning: "medium", childPermission: "full", childTier: "default", childProvider: "claude-code", apart: new Map([["free", "accept-edits"]]) }));
+    const pick = { providerId: "free", model: "f", reasoningLevel: "low" };
+    await desk.startChat({ prompt: "hi", pick });
+    await desk.startTask({ by: CHIEF, task: { title: "T", priority: "soon" }, prompt: "go", provider: "free", model: "f" });
+    for (const g of got) expect(g).toMatchObject({ environmentId: "env_own", projectId: "proj_personal", permissionMode: "accept-edits", parentThreadId: CHIEF, apart: true });
+    expect(got).toHaveLength(2);
+    s.fake.spawn = async () => Promise.reject(new Error("No such model"));
+    await expect(desk.startChat({ prompt: "hi", pick })).rejects.toThrow(/No such model/);
+    expect(dropped).toEqual(["env_own"]);
+    s.fake.spawn = async (a) => (got.push(a), "thr_new");
+    Object.assign(s.fake, { ownFolder: async () => Promise.reject(new Error("disk full")) });
+    await expect(desk.startChat({ prompt: "hi", pick })).rejects.toThrow(/disk full/);
+    expect(got).toHaveLength(2);
+  });
+
   it("uses the first line as the name when the user gives none, and cuts a long one", async () => {
     const s = setup();
     let title = "";
@@ -345,7 +379,7 @@ describe("a chat the user starts", () => {
 
   it("stands on its own in bb's personal project while no chief is set", async () => {
     const s = setup();
-    const desk = new Desk(s.store, s.fake as unknown as Bb, () => ({ chief: "", childModel: "", childReasoning: "", childPermission: "", childTier: "", childProvider: "" }));
+    const desk = new Desk(s.store, s.fake as unknown as Bb, () => ({ chief: "", childModel: "", childReasoning: "", childPermission: "", childTier: "", childProvider: "", apart: new Map() }));
     let got: Parameters<Bb["spawn"]>[0] | undefined;
     s.fake.spawn = async (a) => {
       got = a;

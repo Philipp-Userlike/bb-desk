@@ -1,16 +1,20 @@
 // "+": a chat of the user's own, a child of the chief if one is set. The first message is what the user wrote, and nothing else. One tap
 // starts one chat. What the user typed is kept (ui/drafts.ts) until the chat is there or the user taps Cancel; a start that failed,
 // or that nobody confirmed, is said here, also when the user had left the page meanwhile (a red dot on "+").
+import { experimental_ProviderModelPicker as ModelPicker } from "@get-bb/plugin-sdk/app";
 import { useEffect, useRef, useState } from "react";
+import type { ChatDefaults, Pick } from "../../src/chat-model.js";
 import { MAX_TITLE, MAX_WRITTEN } from "../../src/limits.js";
 import { cn, ErrorLine, isLong, PageTitle, TooLong } from "../bits.js";
-import { errText, TapError, tapCall, useDeskRpc } from "../data.js";
+import { errText, TapError, tapCall, useDeskRpc, useLive } from "../data.js";
 import { dropDraft, dropSent, markSent, readSent, useDraft, useSent, writeDraft } from "../drafts.js";
 import { SentBox } from "../SentBox.js";
 import { BackBar } from "../tabs/Tasks.js";
 import { inputCls } from "../tasks/NewTask.js";
 
-type Form = { title: string; prompt: string };
+/** `pick`: provider, model and effort, only when the user chose something else than the default. */
+type Form = { title: string; prompt: string; pick?: Pick };
+const samePick = (a: Pick, b: Pick) => a.providerId === b.providerId && a.model === b.model && a.reasoningLevel === b.reasoningLevel && (a.serviceTier ?? "default") === (b.serviceTier ?? "default");
 const KEY = "newchat";
 /** Why the last start didn't work, kept until the next one: the user may have left the page before it was known. */
 const FAILED = "newchat:failed";
@@ -32,6 +36,10 @@ export function NewChat({ hasChief, onOpen, onLeave, onScreen }: { hasChief: boo
     const n = { ...form, ...f };
     setDraft(JSON.stringify(n) === JSON.stringify(empty) ? undefined : n);
   };
+  const defaults = useLive((r) => r.call("chatDefaults", null) as Promise<ChatDefaults>, [], 60_000);
+  const usual = defaults.data?.pick;
+  const pick = form.pick ?? usual;
+  const apart = !!pick && !!defaults.data?.apart.includes(pick.providerId);
   const sent = useSent<Form>(KEY, setDraft);
   const inFlight = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -57,7 +65,7 @@ export function NewChat({ hasChief, onOpen, onLeave, onScreen }: { hasChief: boo
     try {
       const r = await tapCall<{ thread: string }>(
         rpc,
-        (requestId) => rpc.call("chatCreate", { ...(title.trim() ? { title: title.trim() } : {}), prompt: prompt.trim(), requestId }),
+        (requestId) => rpc.call("chatCreate", { ...(title.trim() ? { title: title.trim() } : {}), prompt: prompt.trim(), ...(form.pick ? { pick: form.pick } : {}), requestId }),
         { ms: 30_000, what: "starting the chat", status: () => {}, requestId, settleMs: 30_000 },
       );
       dropSent(KEY);
@@ -111,6 +119,26 @@ export function NewChat({ hasChief, onOpen, onLeave, onScreen }: { hasChief: boo
               autoFocus
             />
           </label>
+          {pick ? (
+            <div>
+              <span className="mb-1 block text-sm font-medium">Model</span>
+              <div className="flex min-h-11 items-center gap-2">
+                <ModelPicker
+                  value={pick as never}
+                  onChange={(v) => set({ pick: usual && samePick(v, usual) ? undefined : { providerId: v.providerId, model: v.model, reasoningLevel: v.reasoningLevel, ...(v.serviceTier ? { serviceTier: v.serviceTier } : {}) } })}
+                  routing={defaults.data?.environmentId ? { kind: "environment", environmentId: defaults.data.environmentId } : undefined}
+                  disabled={busy}
+                />
+                {form.pick ? (
+                  <button type="button" disabled={busy} onClick={() => set({ pick: undefined })} className="ml-auto min-h-10 shrink-0 px-2 text-sm font-medium text-blue-600 dark:text-blue-400">
+                    Use the default
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ) : defaults.error ? (
+            <ErrorLine>The models couldn't be read, so there is no choice right now: {defaults.error}. Start works, with the default model.</ErrorLine>
+          ) : null}
           <TooLong text={title} max={MAX_TITLE} what="The title" />
           <TooLong text={prompt} max={MAX_WRITTEN} />
           <SentBox st={sent.st} text={(f) => [f.title, f.prompt].filter(Boolean).join("\n\n")} onPutBack={() => (setFailed(undefined), sent.putBack())} onClear={() => (setFailed(undefined), sent.clear())} />
@@ -128,7 +156,8 @@ export function NewChat({ hasChief, onOpen, onLeave, onScreen }: { hasChief: boo
               Cancel
             </button>
           </div>
-          <p className="text-xs text-muted-foreground">{hasChief === null ? "\u00a0" : hasChief ? "It sits under the chief." : "No chief is set yet, so it stands on its own."}</p>
+          <p className="text-xs text-muted-foreground">{hasChief === null ? "\u00a0" : hasChief ? "It sits under the chief." : "No chief is set yet, so it stands on its own."}
+            {apart ? " It runs in an empty folder of its own and isn't given the chief's rules or your notes." : null}</p>
         </form>
       </div>
     </div>
