@@ -322,6 +322,9 @@ export const MIGRATIONS: string[] = [
   // A case's two short titles: what happened, and the general cause. The cause was called name for a few minutes.
   `ALTER TABLE cases RENAME COLUMN name TO cause`,
   `ALTER TABLE cases ADD COLUMN what TEXT`,
+  // Taken out of the user's list, with why; nothing of it is deleted, so it can come back.
+  `ALTER TABLE cases ADD COLUMN out_at INTEGER`,
+  `ALTER TABLE cases ADD COLUMN out_why TEXT`,
 ];
 
 /** A plain migrator with bb.storage.migrate's semantics, for tests and tools that open the db directly. */

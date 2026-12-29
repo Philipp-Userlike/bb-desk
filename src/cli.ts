@@ -662,7 +662,7 @@ export function deskCli(desk: Desk, oldChats: () => Promise<unknown>, library: (
       "case set": cliCommand({
         summary: "Change how a case is described to the user: its two titles, its area, what it tests, the moment in short. The case itself never changes, so an approval stays.",
         positionals: [{ name: "case", description: "case_…", required: true }],
-        options: { area: { type: "string", repeatable: true, description: "An area from `case areas`; it moves there within that way of sorting" }, what: { type: "string", description: "What happened, in a few words" }, cause: { type: "string", description: "The general mistake behind it, or the ability it shows, in a few words" }, tests: { type: "string", description: "What it tests, one plain line" }, short: { type: "string", description: "The moment in two or three plain sentences" }, replaces: { type: "string", description: "case_… it takes the place of, when the user decided so afterwards; an approved one only gives way to one they approved too" } },
+        options: { area: { type: "string", repeatable: true, description: "An area from `case areas`; it moves there within that way of sorting" }, what: { type: "string", description: "What happened, in a few words" }, cause: { type: "string", description: "The general mistake behind it, or the ability it shows, in a few words" }, tests: { type: "string", description: "What it tests, one plain line" }, short: { type: "string", description: "The moment in two or three plain sentences" }, replaces: { type: "string", description: "case_… it takes the place of, when the user decided so afterwards; an approved one only gives way to one they approved too; none takes that back" } },
         async run({ options, positionals }, ctx) {
           return guard(() => {
             const c = improve.setCase(positionals.case, { areas: options.area, what: options.what, cause: options.cause, tests: options.tests, short: options.short, replaces: options.replaces }, by(ctx));
@@ -692,6 +692,30 @@ export function deskCli(desk: Desk, oldChats: () => Promise<unknown>, library: (
       }),
       "case approve": approveCase("Mark a case as approved by the user (or, with --no, as a draft again)."),
       "case confirm": approveCase("The older name of `case approve`."),
+      "case remove": cliCommand({
+        summary: "Take a case out of the user's list, its areas and the counts, approved or not. Nothing is deleted: `case list` still has it (out_at, out_why), its runs stay, and `case restore` brings it back.",
+        positionals: [{ name: "case", description: "case_…", required: true }],
+        options: { why: { type: "string", description: "Why, in the user's words", required: true } },
+        async run({ options, positionals }, ctx) {
+          return guard(() => {
+            const c = improve.removeCase(positionals.case, options.why, by(ctx));
+            desk["bb"].changed();
+            return out({ ok: true, takenOut: { id: c.id, title: c.title, why: c.out_why } });
+          });
+        },
+      }),
+      "case restore": cliCommand({
+        summary: "Bring a case back that was taken out, with its verdict as it was.",
+        positionals: [{ name: "case", description: "case_…", required: true }],
+        options: {},
+        async run({ positionals }, ctx) {
+          return guard(() => {
+            const c = improve.restoreCase(positionals.case, by(ctx));
+            desk["bb"].changed();
+            return out({ ok: true, case: { id: c.id, title: c.title, verdict: verdictForAgents(c.verdict), areas: improve.caseList().find((x) => x.id === c.id)?.areas } });
+          });
+        },
+      }),
       "case list": cliCommand({
         summary: "Cases, newest first, each with the user's verdict: draft (no answer yet), approved, not like this or talk (the user wants to talk about it), their words as the user wrote them, when, and replaces/replacedBy. Only approved ones count as cases.",
         options: { json: { type: "boolean", description: "The output is always JSON; accepted for scripts" } },

@@ -375,7 +375,8 @@ bb desk finding card --finding find_… [--finding find_… …] [--title …] [
 bb desk finding list [--limit N]
 bb desk case add    --mark +|- --title "…" --what "…" --cause "…" --area "…" --tests "…" --short "…" [--situation "…"] [--fact "…"] [--happened "…"] [--other "…"] [--expected "…"]
                    [--date "30 Oct 2026"] [--level …] [--finding find_… …] [--replaces case_…] [--approved]
-bb desk case set    case_… [--what "…"] [--cause "…"] [--area "…"] [--tests "…"] [--short "…"] [--replaces case_…]
+bb desk case set    case_… [--what "…"] [--cause "…"] [--area "…"] [--tests "…"] [--short "…"] [--replaces case_…|none]
+bb desk case remove case_… --why "the user's words" | case restore case_…
 bb desk case areas                                   # the ways the cases are sorted, their areas and cases
 bb desk case sort   --file /abs/sorting.json | --remove "way"
 bb desk case approve case_… [--no]
@@ -416,7 +417,10 @@ bb desk improve show
   happened back then in two or three sentences, told to them ("You asked …"). They stand first when the user opens the case; the
   text an agent gets is folded behind them. `case set` changes only these, and
   `--replaces`: the case takes the place of an older one, which stays readable under "Old versions". An approved case only gives
-  way to one the user approved too.
+  way to one the user approved too; `--replaces none` takes the link back.
+- `case remove` takes a case out of the user's list, its areas and the counts, approved or not, without another taking its place.
+  Nothing is deleted: `case list` still has it, with `out_at` and `out_why` (it no longer counts as a case), its runs stay, and
+  `case restore` brings it back as it was. Older versions of it don't come back in its place.
 - `case sort` writes one way of sorting whole: `{"way": "…", "areas": [{"name": "…", "about": "…", "cases": ["case_…"]}]}`,
   the form `case areas` prints. The same `way` again replaces it, so areas can be renamed and cases moved in one step. The
   user switches between the ways on the screen. An area without cases stays there as something nothing covers yet.

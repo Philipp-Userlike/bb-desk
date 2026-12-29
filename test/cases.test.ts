@@ -107,6 +107,19 @@ describe("ways of sorting, and how a case is described to the user", () => {
     expect(im.caseList()[0]).toMatchObject({ what: "Asked back", cause: "Asking when unsure", tests: "Does it ask?", short: "You asked.", text: OLD, verdict: "approved" });
     expect(() => im.setCase(c.id, {}, "a")).toThrow("Nothing to change");
   });
+  it("a case taken out leaves the list and the counts, keeps everything, and comes back as it was", async () => {
+    const old = add({}), c = add({ replaces: old.id, confirmed: true }), other = add({});
+    expect(() => im.removeCase(c.id, " ", "a")).toThrow("Why");
+    im.removeCase(c.id, "Not needed", "a");
+    expect(im.view().cases.map((x) => x.id)).toEqual([other.id]);
+    expect(im.caseList().find((x) => x.id === c.id)).toMatchObject({ verdict: "approved", out_why: "Not needed" });
+    await expect(im.judge(c.id, null, null, "right", async () => "")).rejects.toThrow("taken out");
+    expect(() => im.removeCase(c.id, "x", "a")).toThrow("already");
+    im.restoreCase(c.id, "a");
+    expect(im.view().cases.find((x) => x.id === c.id)).toMatchObject({ verdict: "right", replaces: old.id });
+    im.setCase(c.id, { replaces: "none" }, "a");
+    expect(im.view().cases.find((x) => x.id === old.id)!.replacedBy).toBeNull();
+  });
   it("several ways at once; the same way again replaces it whole, and what is left out is named", () => {
     const [x, y] = [a(), a()];
     expect(im.sortCases({ way: "Way 1", areas: [{ name: "Area A", cases: [x.id] }, { name: "Area C" }] }, "a").missing).toEqual([y.id]);
