@@ -18,6 +18,7 @@ import { readParts } from "./src/parts.js";
 import { KnowledgeList, knowledgeFile, knowledgePage, knowledgeSearch } from "./src/knowledge.js";
 import { Instructions, type JobText } from "./src/instructions.js";
 import { Improve } from "./src/improve.js";
+import { Runs } from "./src/runs.js";
 import { CHAT_RULES, Chats, EVENT_PAGE, PAGE, type BbEvent, type BbThread } from "./src/chats.js";
 import { Usage } from "./src/usage.js";
 import { readClaudeLimits, readGrokCalls, readGrokLimits, readServices, type LimitRead } from "./src/usage-sources.js";
@@ -534,6 +535,8 @@ export default async function plugin(bb: BbPluginApi) {
       return { ok: true as const };
     },
     improve: () => new Improve(store).view(),
+    evalRuns: () => new Runs(store).view(),
+    evalMoment: ({ run, key }) => plain(() => new Runs(store).moment(run, key)),
     caseJudge: ({ id, verdict, seen, words, requestId }) =>
       tap(requestId, "caseJudge", requestRef(id, [verdict, seen, words ?? null]), async () => {
         const c = await new Improve(store).judge(id, verdict, words ?? null, seen, async (to, s) => {

@@ -1,5 +1,5 @@
 // Improve: what a
-// regular job found (Findings), the cases made from findings with the user (Cases), and what was changed (Changes).
+// regular job found (Findings), the cases made from findings with the user (Cases), how models or versions did on them (Runs), and what was changed (Changes).
 // Rows are short; a tap opens a row in place. The round chat
 // button on every view opens the one improvement chat, where cases and changes are made. The user's answer on a case (ui/tabs/CaseBody.tsx) is the only thing
 // that changes anything here.
@@ -8,15 +8,18 @@ import { useState } from "react";
 import type { ImproveView } from "../../src/improve";
 import { cn, ErrorLine, when } from "../bits.js";
 import { useLive, useNav } from "../data.js";
+import { Runs } from "./Runs.js";
+import { Cause } from "./Cause.js";
 import { CaseBody, CaseSign, type Case } from "./CaseBody.js";
 import { draftIds } from "../drafts.js";
 import { openWeb } from "../filelink.js";
 import { loc } from "../route.js";
 
-type View = "findings" | "cases" | "changes";
+type View = "findings" | "cases" | "runs" | "changes";
 const VIEWS: { id: View; label: string }[] = [
   { id: "findings", label: "Findings" },
   { id: "cases", label: "Cases" },
+  { id: "runs", label: "Runs" },
   { id: "changes", label: "Changes" },
 ];
 /** The filters over Cases, by the user's answer. A replaced case isn't one of them: its new version is the one that counts. */
@@ -68,17 +71,17 @@ export function Improve() {
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
       <div className="mx-auto w-full max-w-2xl pb-8">
         {d && !d.chat ? <ErrorLine className="mx-4 mt-2">No improvement chat is set up, so its button can't open one.</ErrorLine> : null}
-        <div className="flex items-center gap-1.5 px-3 pt-3" role="tablist">
+        {here.rest[0] !== "run" ? <div className="flex items-center gap-1 px-3 pt-3" role="tablist">
           {VIEWS.map((v) => (
-            <button key={v.id} type="button" role="tab" aria-selected={view === v.id} onClick={() => setView(v.id)} className={cn("h-10 flex-1 rounded-full border text-sm font-semibold", view === v.id ? "border-foreground bg-foreground text-background" : "text-muted-foreground hover:bg-accent")}>
+            <button key={v.id} type="button" role="tab" aria-selected={view === v.id} onClick={() => setView(v.id)} className={cn("h-10 flex-auto whitespace-nowrap rounded-full border px-1.5 text-[13px] font-semibold", view === v.id ? "border-foreground bg-foreground text-background" : "text-muted-foreground hover:bg-accent")}>
               {v.label}
-              {d ? <span className="ml-1 font-normal opacity-70">{v.id === "findings" ? d.findings.length : v.id === "cases" ? d.cases.filter((c) => !c.replacedBy).length : d.changes.length}</span> : null}
+              {d ? <span className="ml-1 text-xs font-normal opacity-70">{v.id === "findings" ? d.findings.length : v.id === "cases" ? d.cases.filter((c) => !c.replacedBy).length : v.id === "runs" ? d.runs : d.changes.length}</span> : null}
             </button>
           ))}
           <button type="button" aria-label="Talk about improving" disabled={!d?.chat} onClick={() => d?.chat && nav.openChat(d.chat)} className="flex size-10 shrink-0 items-center justify-center rounded-full bg-blue-600 text-white disabled:opacity-50">
             <MessageCircle className="size-[18px]" />
           </button>
-        </div>
+        </div> : null}
         {live.error ? (
           <ErrorLine className="mx-4 mt-3">
             Improve couldn't be read: {live.error}{" "}
@@ -100,6 +103,8 @@ export function Improve() {
         ) : null}
         {!d ? (
           !live.error ? <div className="px-4 py-8 text-sm text-muted-foreground">Reading…</div> : null
+        ) : view === "runs" ? (
+          <Runs d={d} onCase={(id) => { setOpen(id); nav.push(loc("improve", [], { v: "cases" })); }} />
         ) : (
           <ul className="mt-2 divide-y">
             {view === "findings"
@@ -154,7 +159,7 @@ function Cases({ d, has, all, way, onWay, open, onTap, onOpen, onFinding }: { d:
   const areas = [...mine, { id: "", name: "No area yet", about: null }].map((a) => ({ ...a, cases: shown.filter((c) => areaOf(c) === a.id) }));
   const most = Math.max(1, ...areas.map((a) => a.cases.length));
   const row = (c: Case) => (
-    <Row key={c.id} open={open === c.id} onTap={() => onTap(c.id)} mark={c.mark} title={c.tests ?? c.title} meta={null} sign={<CaseSign c={c} />} dim={!!c.replacedBy}>
+    <Row key={c.id} open={open === c.id} onTap={() => onTap(c.id)} mark={c.mark} title={c.what ?? c.tests ?? c.title} meta={c.cause ? <Cause>{c.cause}</Cause> : null} sign={<CaseSign c={c} />} dim={!!c.replacedBy}>
       <CaseBody c={c} all={d.cases} findings={d.findings} onOpen={onOpen} onFinding={onFinding} />
     </Row>
   );

@@ -69,6 +69,14 @@ describe("the user's verdict", () => {
     expect(() => add({ replaces: c.id })).toThrow("already replaced");
     await im.judge(n.id, "right", null, null, send);
     expect(() => add({ replaces: n.id })).toThrow("approved");
+    // Decided afterwards: an approved case gives way only to one that is approved too.
+    const later = add({});
+    expect(() => im.setCase(later.id, { replaces: n.id }, "a")).toThrow("yes to the new one");
+    expect(() => im.setCase(later.id, { replaces: c.id }, "a")).toThrow("already replaced");
+    const yes = add({ confirmed: true });
+    im.setCase(yes.id, { replaces: n.id }, "a");
+    expect(im.view().cases.find((x) => x.id === n.id)).toMatchObject({ replacedBy: yes.id, verdict: "right" });
+    expect(() => im.setCase(c.id, { replaces: yes.id }, "a")).toThrow("itself");
   });
   it("agents and messages get the words on screen; what is stored stays as it was", async () => {
     const c = add({ confirmed: true });
@@ -95,8 +103,8 @@ describe("ways of sorting, and how a case is described to the user", () => {
   const a = () => add({ confirmed: true });
   it("a case is described without its text or approval changing", () => {
     const c = a();
-    im.setCase(c.id, { tests: "Does it ask?", short: "You asked." }, "a");
-    expect(im.caseList()[0]).toMatchObject({ tests: "Does it ask?", short: "You asked.", text: OLD, verdict: "approved" });
+    im.setCase(c.id, { what: "Asked back", cause: "Asking when unsure", tests: "Does it ask?", short: "You asked." }, "a");
+    expect(im.caseList()[0]).toMatchObject({ what: "Asked back", cause: "Asking when unsure", tests: "Does it ask?", short: "You asked.", text: OLD, verdict: "approved" });
     expect(() => im.setCase(c.id, {}, "a")).toThrow("Nothing to change");
   });
   it("several ways at once; the same way again replaces it whole, and what is left out is named", () => {

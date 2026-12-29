@@ -76,8 +76,10 @@ A release is reviewed against this file. `npm test` checks what code can check w
 38. Only collecting runs by itself. Cases and changes are written after the user decided them. Desk applies nothing.
 39. A finding that went wrong names where: you, setup, tooling, harness or model. A case's stored text is never changed.
 40. A case counts only when the user approved it. Until then it is a draft. What is stored for an answer never changes with its words (`VERDICT_WORDS`).
-40a. Cases are sorted into areas, in one or more ways the user switches between. Desk brings no ways and no areas, in code, guide or tests: they are the user's, and without any the cases are one plain list; an area nothing covers yet is on the screen too. An opened case starts with what it tests and what happened, told to the user; the text an agent gets is folded behind it, unchanged. A case can't be added without its areas and these lines.
+40a. Cases are sorted into areas, in one or more ways the user switches between. Desk brings no ways and no areas, in code, guide or tests: they are the user's, and without any the cases are one plain list; an area nothing covers yet is on the screen too. A case has two short titles in the list, clearly apart: what happened, and the general cause. What it tests is inside the opened case; without titles it is the title. An opened case starts with what it tests and what happened, told to the user; the text an agent gets is folded behind it, unchanged. A case can't be added without its areas and these lines.
 40b. The filter over the cases never hides the one that is open, and a replaced case is only under "Old versions", never counted as a case.
+40c. Eval runs show only what was played. Totals are compared only over cases both sides played, within one run; where that isn't so, the screen says it in plain words. A try that didn't finish is counted apart, never as wrong.
+40d. A run's screen says how few tries there are, who judged, and how many of its cases the user approved. A failed run is red with its reason; one not heard of for 6 hours is said to be silent. Desk starts no run.
 
 ## Voice app (optional)
 41. Only technical data, never text: only listed fields are kept, anything else becomes "other".

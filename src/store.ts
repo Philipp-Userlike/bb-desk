@@ -315,6 +315,13 @@ export const MIGRATIONS: string[] = [
   // What a case tests in one line, and the moment in short, told to the user. The case itself stays as it was.
   `ALTER TABLE cases ADD COLUMN tests TEXT`,
   `ALTER TABLE cases ADD COLUMN short TEXT`,
+  `ALTER TABLE cases ADD COLUMN name TEXT`,
+  // Eval runs (src/runs.ts): cases played by one or more sides, with a verdict per try. meta: sides, cases and texts as JSON.
+  `CREATE TABLE eval_runs (id TEXT PRIMARY KEY, ref TEXT UNIQUE, title TEXT NOT NULL, at INTEGER NOT NULL, updated_at INTEGER NOT NULL, status TEXT NOT NULL, error TEXT, meta TEXT NOT NULL, by TEXT)`,
+  `CREATE TABLE eval_results (run_id TEXT NOT NULL REFERENCES eval_runs(id), moment TEXT NOT NULL, side TEXT NOT NULL, n INTEGER NOT NULL, verdict TEXT NOT NULL, did TEXT, why TEXT, PRIMARY KEY (run_id, n))`,
+  // A case's two short titles: what happened, and the general cause. The cause was called name for a few minutes.
+  `ALTER TABLE cases RENAME COLUMN name TO cause`,
+  `ALTER TABLE cases ADD COLUMN what TEXT`,
 ];
 
 /** A plain migrator with bb.storage.migrate's semantics, for tests and tools that open the db directly. */

@@ -86,7 +86,7 @@ export function CaseBody({ c, all, findings, onOpen, onFinding }: { c: Case; all
 
   return (
     <div className="space-y-3">
-      {c.tests ? <div className="text-[13px] text-muted-foreground">{c.title}</div> : null}
+      {c.what && c.tests ? <Part k="What it tests" v={c.tests} /> : c.tests ? <div className="text-[13px] text-muted-foreground">{c.title}</div> : null}
       {c.short ? <Part k="The moment, in short" v={c.short} /> : <Part k="What happened" v={c.situation} />}
       {c.happened || c.situation ? <Part k={c.mark === "+" ? "What went right" : "Where it went wrong"} v={c.happened} /> : null}
       {c.fact ? <Part k="What decides it" v={c.fact} /> : null}

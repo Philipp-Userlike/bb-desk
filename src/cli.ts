@@ -8,6 +8,8 @@ import { Conflict, Invalid, NotFound, PRIORITIES, OWNERS, MAX_PAGE_BYTES, MAX_FA
 import type { Desk } from "./desk.js";
 import { importPlan, runImport } from "./import.js";
 import { Improve, LEVELS } from "./improve.js";
+import { Runs } from "./runs.js";
+import { sideTally } from "./runs-view.js";
 import { CASE_BUTTONS, verdictForAgents } from "./verdict.js";
 import { KINDS, Voice } from "./voice.js";
 import { withParts, type Part } from "./parts.js";
@@ -197,6 +199,7 @@ export function deskCli(desk: Desk, oldChats: () => Promise<unknown>, library: (
 
   const store = desk.store;
   const improve = new Improve(store);
+  const runs = new Runs(store);
   const approveCase = (summary: string) =>
     cliCommand({
       summary,
@@ -641,6 +644,8 @@ export function deskCli(desk: Desk, oldChats: () => Promise<unknown>, library: (
           level: { type: "string", description: `Who was responsible: ${LEVELS.join(", ")}` },
           finding: { type: "string", repeatable: true, description: "find_… it came from (repeatable)" },
           area: { type: "string", repeatable: true, description: "Where it belongs: one area from each way of sorting (`case areas`), judged by what the case tests" },
+          what: { type: "string", description: "Its first title for the user: what happened, concretely, in a few words (at most 60 characters)", required: true },
+          cause: { type: "string", description: "Its second title: the general mistake behind it, or the ability it shows, in a few words (at most 60 characters). Cases with the same cause use the same words", required: true },
           tests: { type: "string", description: "What it tests, for the user: one plain line they understand without remembering the moment (at most 200 characters)", required: true },
           short: { type: "string", description: "The moment, told to the user in two or three plain sentences (at most 600 characters)", required: true },
           approved: { type: "boolean", description: "The user approved it as a case" },
@@ -648,21 +653,21 @@ export function deskCli(desk: Desk, oldChats: () => Promise<unknown>, library: (
         },
         async run({ options }, ctx) {
           return guard(() => {
-            const c = improve.addCase({ mark: options.mark, title: options.title, situation: options.situation, fact: options.fact, happened: options.happened, other: options.other, moment: options.date, replaces: options.replaces, areas: options.area ?? [], tests: options.tests, short: options.short, expected: options.expected, level: options.level, findings: options.finding, confirmed: options.approved === true || options.confirmed === true }, by(ctx));
+            const c = improve.addCase({ mark: options.mark, title: options.title, situation: options.situation, fact: options.fact, happened: options.happened, other: options.other, moment: options.date, replaces: options.replaces, areas: options.area ?? [], what: options.what, cause: options.cause, tests: options.tests, short: options.short, expected: options.expected, level: options.level, findings: options.finding, confirmed: options.approved === true || options.confirmed === true }, by(ctx));
             desk["bb"].changed();
             return out({ ok: true, case: { ...c, verdict: verdictForAgents(c.verdict) }, ...(c.verdict ? {} : { buttonsOnACardAskingAboutIt: CASE_BUTTONS }) });
           });
         },
       }),
       "case set": cliCommand({
-        summary: "Change how a case is described to the user: its area, what it tests, the moment in short. The case itself never changes, so an approval stays.",
+        summary: "Change how a case is described to the user: its two titles, its area, what it tests, the moment in short. The case itself never changes, so an approval stays.",
         positionals: [{ name: "case", description: "case_…", required: true }],
-        options: { area: { type: "string", repeatable: true, description: "An area from `case areas`; it moves there within that way of sorting" }, tests: { type: "string", description: "What it tests, one plain line" }, short: { type: "string", description: "The moment in two or three plain sentences" } },
+        options: { area: { type: "string", repeatable: true, description: "An area from `case areas`; it moves there within that way of sorting" }, what: { type: "string", description: "What happened, in a few words" }, cause: { type: "string", description: "The general mistake behind it, or the ability it shows, in a few words" }, tests: { type: "string", description: "What it tests, one plain line" }, short: { type: "string", description: "The moment in two or three plain sentences" }, replaces: { type: "string", description: "case_… it takes the place of, when the user decided so afterwards; an approved one only gives way to one they approved too" } },
         async run({ options, positionals }, ctx) {
           return guard(() => {
-            const c = improve.setCase(positionals.case, { areas: options.area, tests: options.tests, short: options.short }, by(ctx));
+            const c = improve.setCase(positionals.case, { areas: options.area, what: options.what, cause: options.cause, tests: options.tests, short: options.short, replaces: options.replaces }, by(ctx));
             desk["bb"].changed();
-            return out({ ok: true, case: { id: c.id, title: c.title, areas: improve.caseList().find((x) => x.id === c.id)?.areas, tests: c.tests, short: c.short } });
+            return out({ ok: true, case: { id: c.id, title: c.title, areas: improve.caseList().find((x) => x.id === c.id)?.areas, what: c.what, cause: c.cause, tests: c.tests, short: c.short } });
           });
         },
       }),
@@ -692,6 +697,54 @@ export function deskCli(desk: Desk, oldChats: () => Promise<unknown>, library: (
         options: { json: { type: "boolean", description: "The output is always JSON; accepted for scripts" } },
         async run() {
           return guard(() => out(improve.caseList()));
+        },
+      }),
+      "run add": cliCommand({
+        summary: "Write an eval run into Improve > Runs: which cases were played, by which sides, with a verdict per try. The tool that plays them calls it at the start (status running), and again at the end with the same ref.",
+        description: "The file: { ref, title, at, status, error, about, result, how, judge, limits: [], sides: [{ key, name, about }], cases: [{ key, title, case, situation, expected }], results: [{ case, side, verdict, did, why }] }. verdict: right, unclear, wrong, failed (it didn't finish) or open (not judged). A known ref replaces that run whole.",
+        options: { file: { type: "string", description: "Absolute path of the JSON file on the bb server", required: true } },
+        async run({ options }, ctx) {
+          return guard(async () => {
+            const r = runs.add(await jsonFile(options.file), by(ctx));
+            desk["bb"].changed();
+            return out({ ok: true, run: r });
+          });
+        },
+      }),
+      "run fail": cliCommand({
+        summary: "Say that a run broke off: it shows as failed with the reason, and keeps the results it has.",
+        positionals: [{ name: "run", description: "run_… or its ref", required: true }],
+        options: { error: { type: "string", description: "What went wrong", required: true } },
+        async run({ options, positionals }, ctx) {
+          return guard(() => {
+            const r = runs.fail(positionals.run, options.error, by(ctx));
+            desk["bb"].changed();
+            return out({ ok: true, run: r });
+          });
+        },
+      }),
+      "run list": cliCommand({
+        summary: "The eval runs, newest first, with each side's results. Totals of different runs, or of sides that played different cases, can't be compared.",
+        async run() {
+          return guard(() => out(runs.view().map((r) => ({ id: r.id, title: r.title, at: new Date(r.at).toISOString(), status: r.status, error: r.error, cases: r.moments.length, sides: r.sides.map((s) => ({ name: s.name, ...sideTally(r.marks, s.key) })) }))));
+        },
+      }),
+      "run show": cliCommand({
+        summary: "One eval run whole, in the form `run add` takes.",
+        positionals: [{ name: "run", description: "run_… or its ref", required: true }],
+        async run({ positionals }) {
+          return guard(() => out(runs.show(positionals.run)));
+        },
+      }),
+      "run remove": cliCommand({
+        summary: "Take an eval run out of Desk (one written by mistake). The cases stay.",
+        positionals: [{ name: "run", description: "run_… or its ref", required: true }],
+        async run({ positionals }, ctx) {
+          return guard(() => {
+            const r = runs.remove(positionals.run, by(ctx));
+            desk["bb"].changed();
+            return out({ ok: true, ...r });
+          });
         },
       }),
       "change log": cliCommand({

@@ -366,13 +366,16 @@ bb desk finding add --mark +|- --title "…" [--what "…"] [--how "…"] [--why
 bb desk finding set find_… [--title …] [--what …] [--how …] [--why …] [--proposed …] [--unknown …] [--level …]
 bb desk finding card --finding find_… [--finding find_… …] [--title …] [--how …] [--why …] [--proposed …] [--unknown …]
 bb desk finding list [--limit N]
-bb desk case add    --mark +|- --title "…" --area "…" --tests "…" --short "…" [--situation "…"] [--fact "…"] [--happened "…"] [--other "…"] [--expected "…"]
+bb desk case add    --mark +|- --title "…" --what "…" --cause "…" --area "…" --tests "…" --short "…" [--situation "…"] [--fact "…"] [--happened "…"] [--other "…"] [--expected "…"]
                    [--date "30 Oct 2026"] [--level …] [--finding find_… …] [--replaces case_…] [--approved]
-bb desk case set    case_… [--area "…"] [--tests "…"] [--short "…"]
+bb desk case set    case_… [--what "…"] [--cause "…"] [--area "…"] [--tests "…"] [--short "…"] [--replaces case_…]
 bb desk case areas                                   # the ways the cases are sorted, their areas and cases
 bb desk case sort   --file /abs/sorting.json | --remove "way"
 bb desk case approve case_… [--no]
 bb desk case list
+bb desk run add     --file /abs/run.json              # an eval run: at its start, and again at its end (same ref)
+bb desk run fail    <run_…|ref> --error "…"
+bb desk run list | run show <run_…|ref> | run remove <run_…|ref>
 bb desk change log  --title "…" --where "the chief's rules" [--before "…"] --after "…" [--why "…"] [--finding …] [--case …]
 bb desk change list
 bb desk improve setup [--task task_…] [--chat thr_…]
@@ -399,10 +402,14 @@ bb desk improve show
   should have come out), `--date`. A missing part shows as missing, except `--other` on a + case: nothing went wrong there, so it is
   only shown if given. Older cases that hold these as labelled lines in
   their situation are shown split; their text isn't changed.
-- `--area`, `--tests` and `--short` are how the user finds and understands a case without remembering the moment: where it
+- `--what`, `--cause`, `--area`, `--tests` and `--short` are how the user finds and understands a case without remembering the moment: the
+  two short titles it has in the list, what happened (`--what`) and the general mistake or ability behind it (`--cause`; cases with the
+  same cause use the same words), where it
   belongs (`--area`, repeatable: one area from each way of sorting in `case areas`, judged by what the case tests), what it tests in one plain line, and what
   happened back then in two or three sentences, told to them ("You asked …"). They stand first when the user opens the case; the
-  text an agent gets is folded behind them. `case set` changes only these three.
+  text an agent gets is folded behind them. `case set` changes only these, and
+  `--replaces`: the case takes the place of an older one, which stays readable under "Old versions". An approved case only gives
+  way to one the user approved too.
 - `case sort` writes one way of sorting whole: `{"way": "…", "areas": [{"name": "…", "about": "…", "cases": ["case_…"]}]}`,
   the form `case areas` prints. The same `way` again replaces it, so areas can be renamed and cases moved in one step. The
   user switches between the ways on the screen. An area without cases stays there as something nothing covers yet.
@@ -415,5 +422,22 @@ bb desk improve show
   cards mean the same). "Not like this" without words asks for no new draft; with words, a new draft goes in with `--replaces` (the old one stays readable from it).
 - `case list` has per case `verdict` (draft | approved | not like this | talk), `verdict_words`, `verdict_at`, `replaces`,
   `replacedBy`, the parts above, and `text` (the stored situation, unsplit).
+- An eval run is a set of cases played by one or more sides (a model, a prompt, the rules before and after), with a verdict per
+  try. The user sees it in Improve > Runs. The tool that plays the cases writes it: `run add` with `"status": "running"` when it
+  starts, again with the same `ref` and the results when it ends, or `run fail` when it breaks off. A run that says it is going and
+  isn't heard of for 6 hours shows as silent. Desk itself starts and judges nothing.
+  The file:
+  ```json
+  { "ref": "greeting-2026-05-04", "title": "Does the new greeting help?", "at": "2026-05-04T18:00:00+02:00", "status": "done",
+    "about": "What was tried and why, told to the user.", "result": "What came out, in a sentence or two.",
+    "how": "How the cases were played.", "judge": "Who judged, and whether it could see which side it was.",
+    "limits": ["What this can't tell."],
+    "sides": [{ "key": "before", "name": "Today's greeting" }, { "key": "after", "name": "New greeting", "about": "The exact text" }],
+    "cases": [{ "key": "late", "title": "A guest comes late", "case": "case_…", "situation": "…", "expected": "…" }],
+    "results": [{ "case": "late", "side": "before", "verdict": "wrong", "did": "What it said and did", "why": "Why it was judged so" }] }
+  ```
+  `verdict`: right, unclear, wrong, failed (it didn't finish; counted apart, never as wrong) or open (not judged). `case` is Desk's
+  case, if there is one. Only sides of one run that played the same cases are compared; Desk says so where they didn't, and
+  adds by itself how few tries there are and how many of the cases the user approved. `limits` is for what only you know.
 - `change log` after a change was applied (the exact text in `--after`, the replaced text in `--before`): it shows
   in Improve's Changelog. Nothing in Improve applies anything by itself.
