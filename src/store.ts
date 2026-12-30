@@ -605,7 +605,7 @@ export type TaskInput = {
 export type CardInput = {
   task: string;
   title: string;
-  /** What it is about and why it is in front of the user now, one or two sentences: shown first on the card. */
+  /** The beginning of the card's story, a few sentences: shown first on the card. */
   context?: string | null;
   body?: string | null;
   options?: string[];

@@ -94,15 +94,17 @@ about: think of it and draw it. A card has the whole screen between Desk's heade
 full freedom of HTML, CSS and scripts (`--screen-file`); the user answers it from within. How, the library of parts, and how to
 look at it at the user's phone size: the skill **desk-cards**.
 
-What a card holds: first its context (`--context`), then the title, then the few facts that decide it as short separate lines (each line in `--body`
-stays a line), the rest one tap behind it (`--page-file`). Nothing the user can't open or doesn't use as a word: no internal
+What a card holds: the story before the question, told briefly: what this is and what the problem was, what was done about it,
+what came out, then what you ask and what each answer leads to. It begins in the context (`--context`), above the title, and goes on below the title
+(each line in `--body` stays a line). Only what the answer depends on is on the card, the rest one tap behind it
+(`--page-file`). Open the skill desk-cards before every card. Nothing the user can't open or doesn't use as a word: no internal
 ids, file paths or reference codes on the card; ids for your own bookkeeping go in `--ref`. Rows the user decides one by one
 (`--decide`) need no buttons of their own: the app offers ✓/✕ per row, Send, and "All N: No".
 
-- `--context "…"`: shown first on the card, above the title, as its own muted section: what this is about and
-  why it is in front of the user now, in one or two plain sentences, written as if the user remembers nothing of it (nobody has the
-  context of every task in mind). E.g. "Your bike search: you said it leaves out too much. These are the seven
-  filters it uses now." Plain text, at most 400 characters; it is
+- `--context "…"`: shown first on the card, above the title, as its own muted section: the beginning of the story, in a
+  few plain sentences, for someone who remembers nothing of it: what this is, what happens today and why that is a problem, not
+  a pointer to an earlier talk. E.g. "Your bike search skipped good offers, because many sellers leave out the frame size. It
+  now shows those too, marked 'size unknown'." Plain text, at most 400 characters; it is
   the same for plain cards and cards with an HTML face (the face comes under the title). Every card should have
   one: without it the card is still written, and `card new` says so in `note`.
 
