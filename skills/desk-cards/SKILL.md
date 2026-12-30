@@ -42,13 +42,15 @@ The parts below are a start: use what fits, change it, or draw your own.
 
 ## What Desk gives every card
 
-- bb's colours as variables (`--foreground`, `--muted-foreground`, `--border`, `--card`, `--background`, `--brand`, `--success`, `--warning`, `--destructive`, `--diff-added`, `--diff-removed`, `--chart-1` … `--chart-6`) and fonts, dark or light as the user has it.
+- bb's colours as variables (`--foreground`, `--muted-foreground`, `--border`, `--card`, `--background`, `--brand`, `--success`, `--warning`, `--destructive`, `--chart-1` … `--chart-6`) and fonts, dark or light as the user has it.
 - Photos and pictures: `<img src="/abs/photo.jpg">` (a file on this server; up to 8 MB each, 40 MB a card) or a web address. They are stored with the card and load one by one. The same on a page (`--page-file`).
 - Classes: `k-context` (what it is about, first), `k-h1` (the title), `k-label`, `k-gap`, `k-actions` (the answers, always in view at the bottom; `two` puts two side by side), and the older ones in the desk skill (`k-photo`, `k-gallery`, `k-finds`, `k-facts`, `k-compare`, `k-tag` …).
 - Links open outside Desk.
 
 ## The parts
 
-One file each in `parts/` next to this file; `bb desk card parts` lists them, `bb desk card parts diff` prints an example. Using one is writing its class (`k-diff`): Desk writes a copy of the part into the card, so a card never changes when a part does.
+**Every diff, of code or of text, is the part `k-diff`**, on a card and on the page behind it: `<pre class="k-diff" data-file="shop/cart.py">` with the lines as `git diff` writes them, or old and new text. Give it the change and leave colours, line breaks and indentation to it. A card or page whose own styles use the colours `--diff-added` or `--diff-removed` is refused.
+
+One file each in `parts/` next to this file; `bb desk card parts` lists them, `bb desk card parts diff` prints an example. Using one is writing its class (`k-diff`): Desk writes a copy of the part into the card or its page, so a card never changes when a part does.
 
 A new part is a new file `<name>.md` in your own parts folder (Desk's setting "Your own parts for drawn cards", by default `desk-parts` in bb's data folder; one with the same name replaces Desk's): a title, one line saying what it is for, an example in a `html` block, its `css` and `js` blocks. Everything in it is named `k-<name>…`. The script runs once per card, after the HTML is there. It works from then on, without a release.
