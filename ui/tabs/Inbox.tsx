@@ -18,8 +18,9 @@ import { ANSWERED_PAGE, MAX_WRITTEN } from "../../src/limits.js";
 import { AlertBox, ErrorLine, TITLE, TooLong, ago, cn, dueInfo, isLong, when } from "../bits.js";
 import { TapError, dropAsk, errText, keepAsk, keptAsks, settleRequest, tapCall, useDeskRpc, useLive, useNav, withTimeout } from "../data.js";
 import { loc, locKey } from "../route.js";
-import { ArrowUp, ChevronDown, ChevronRight, Clock, FileText, Hourglass, Inbox as InboxIcon, MessageCircle } from "lucide-react";
+import { ArrowUp, ChevronDown, ChevronRight, ChevronUp, Clock, FileText, Hourglass, Inbox as InboxIcon, MessageCircle } from "lucide-react";
 import { DueSign, LaterSign, PrioFlag } from "../signs.js";
+import { plainLine } from "../knowledge/plain.js";
 import { PageFrame, type JsonValue, type Mark, type PageStore } from "../page/Page.js";
 import { CardFace } from "../card/CardFace.js";
 import { ScreenFrame, type ScreenAnswer } from "../card/ScreenFrame.js";
@@ -83,6 +84,8 @@ export function Inbox() {
   const scroller = useRef<HTMLDivElement>(null);
   /** Where the card's answer field sits: always on screen, above Next. */
   const [composerSlot, setComposerSlot] = useState<HTMLDivElement | null>(null);
+  /** Where the card's conversation sits: between the card and the status line. */
+  const [talkSlot, setTalkSlot] = useState<HTMLDivElement | null>(null);
   /** Whether the card goes on below what is on screen: then the answer bar casts a shadow and gets a brighter edge
    * (a sign that it scrolls). Nothing is drawn over the card, so no button looks dimmed or disabled. */
   const [more, setMore] = useState(false);
@@ -491,15 +494,16 @@ export function Inbox() {
     return true;
   };
 
-  // Seen: a reply on the card on screen is seen once it shows, not while the app is in another tab or the phone is off.
+  // Seen: a reply is seen once the conversation is open, not while the app is in another tab or the phone is off.
+  const talkOpen = nav.tab === "inbox" && nav.here.overlay === "conversation";
   const seenSent = useRef(new Set<string>());
   useEffect(() => {
-    if (!current || !current.answerReady || !active || document.visibilityState !== "visible") return;
+    if (!current || !current.answerReady || !active || !talkOpen || document.visibilityState !== "visible") return;
     const k = `${current.id}:${current.asks.length}`;
     if (seenSent.current.has(k)) return;
     seenSent.current.add(k);
     rpc.call("cardSeen", { id: current.id }).catch(() => seenSent.current.delete(k));
-  }, [current, rpc, active]);
+  }, [current, rpc, active, talkOpen]);
   useEffect(() => {
     const t = current?.trouble;
     if (t && active) setTroublesSeen((x) => (x.includes(t) ? x : [...x, t]));
@@ -553,6 +557,7 @@ export function Inbox() {
   return (
     <div className="flex min-h-0 flex-1 flex-col" onWheel={nav.wide ? (e) => scrollBeside(e, scroller.current) : undefined}>
     <div className={cn("relative flex min-h-0 flex-1 flex-col", nav.wide && "mx-auto w-full max-w-2xl border-x")}>
+      <div className="relative flex min-h-0 flex-1 flex-col">
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {!cards ? (
           <div className="p-8 text-center text-sm text-muted-foreground">{live.error ? "" : "Loading…"}</div>
@@ -569,6 +574,7 @@ export function Inbox() {
             sending={asking?.id === current.id && current.asks.length <= asking.after ? asking.text : null}
             onAsking={(q) => setAsking(q === null ? null : { id: current.id, text: q, after: current.asks.length })}
             composerSlot={composerSlot}
+            talkSlot={talkSlot}
             notice={errors[current.id] ? { text: errors[current.id]!, red: true } : (notices[current.id] ?? null)}
             onAnswer={(a, what) => submit(current, a, what)}
             initialRows={rowsOf(current.id) ?? current.kept?.rows}
@@ -594,6 +600,8 @@ export function Inbox() {
           />
         )}
 
+      </div>
+      <div ref={setTalkSlot} className="shrink-0" />
       </div>
       {/* Below the card, not above it: a failed read must not move the card the user is reading. */}
       {live.error ? (
@@ -953,7 +961,7 @@ function CardRow({ c, current, skipped, onPick }: { c: CardView; current: boolea
 // ------------------------------------------------------------------ one card
 type Answer = { kind: "option"; option: string } | { kind: "text"; text: string } | { kind: "dismiss"; reason?: string } | { kind: "items"; items: { label: string; answer: "yes" | "no" }[] };
 
-function CardScreen({ card, position, total, text, setText, sending, onAsking, composerSlot, notice, onAnswer, initialRows, onRows, moving, onMove, onAnswered, onOpenPage, onMore, reload }: { card: CardView; position: number; total: number; text: string; setText: (v: string) => void; sending: string | null; onAsking: (q: string | null) => void; composerSlot: HTMLElement | null; notice: { text: string; red: boolean } | null; onAnswer: (a: Answer, what: string) => boolean; initialRows?: Record<string, "yes" | "no">; onRows: (rows: Record<string, "yes" | "no">) => void; moving: boolean; onMove: () => void; onAnswered: (c: CardView, what: string) => void; onOpenPage: () => void; onMore: (more: boolean) => void; reload: () => Promise<void> }) {
+function CardScreen({ card, position, total, text, setText, sending, onAsking, composerSlot, talkSlot, notice, onAnswer, initialRows, onRows, moving, onMove, onAnswered, onOpenPage, onMore, reload }: { card: CardView; position: number; total: number; text: string; setText: (v: string) => void; sending: string | null; onAsking: (q: string | null) => void; composerSlot: HTMLElement | null; talkSlot: HTMLElement | null; notice: { text: string; red: boolean } | null; onAnswer: (a: Answer, what: string) => boolean; initialRows?: Record<string, "yes" | "no">; onRows: (rows: Record<string, "yes" | "no">) => void; moving: boolean; onMove: () => void; onAnswered: (c: CardView, what: string) => void; onOpenPage: () => void; onMore: (more: boolean) => void; reload: () => Promise<void> }) {
   const rpc = useDeskRpc();
   const nav = useNav();
   const [busy, setBusy] = useState<string | null>(null);
@@ -1183,7 +1191,8 @@ function CardScreen({ card, position, total, text, setText, sending, onAsking, c
   const itemSheet = openItem && card.items.some((i) => i.label === openItem) ? (
         <ItemSheet item={card.items.find((i) => i.label === openItem)!} index={card.items.findIndex((i) => i.label === openItem)} count={card.items.length} value={rows[openItem]} disabled={disabled} onMark={mark} pageLabel={card.hasPage ? (card.pageLabel ?? "The page behind this card") : null} onOpenPage={onOpenPage} onClose={() => setOpenItem(null)} />
       ) : null;
-  /** What happened with the user's taps, and what they wrote with the replies. */
+  const conversation = talkSlot && written.length ? createPortal(<Conversation asks={written} busy={busy} disabled={disabled} onAgain={(a) => void again(a)} />, talkSlot) : null;
+  /** What happened with the user's taps. */
   const told = (
     <>
       {notice ? notice.red ? <ErrorLine>{notice.text}</ErrorLine> : <div role="status" className="rounded-lg bg-muted/60 px-3 py-2 text-sm text-muted-foreground">{notice.text}</div> : null}
@@ -1205,8 +1214,6 @@ function CardScreen({ card, position, total, text, setText, sending, onAsking, c
           ) : null}
         </ErrorLine>
       ) : null}
-
-      {written.length ? <Asks asks={written} ready={faceReady} toLast={card.answerReady || !!card.trouble} busy={busy} disabled={disabled} onAgain={(a) => void again(a)} /> : null}
     </>
   );
 
@@ -1224,10 +1231,11 @@ function CardScreen({ card, position, total, text, setText, sending, onAsking, c
       else answer({ kind: "text", text: a.text }, "text");
       return inFlight.current ? null : "Not sent.";
     };
-    const under = !!(card.unsure || left.options.length || left.items || left.drafts.length || left.page || notice || checking || error || note || written.length);
+    const under = !!(card.unsure || left.options.length || left.items || left.drafts.length || left.page || notice || checking || error || note);
     return (
       <article className="flex h-full min-h-0 flex-col">
         {composerSlot ? createPortal(composer, composerSlot) : null}
+        {conversation}
         <div className="shrink-0 px-3 pt-1">{top}</div>
         <div className="min-h-0 flex-1">
           <ScreenFrame
@@ -1276,6 +1284,7 @@ function CardScreen({ card, position, total, text, setText, sending, onAsking, c
   return (
     <article className="flex flex-col gap-3 px-3 pb-6 pt-3">
       {composerSlot ? createPortal(composer, composerSlot) : null}
+      {conversation}
       {top}
       {plain ? <AlertBox className="rounded-lg border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200">{plain}</AlertBox> : null}
 
@@ -1474,20 +1483,66 @@ const NO_REPLY: Record<NonNullable<AskView["stuck"]>, string> = {
   late: "No reply yet",
 };
 
-/** `toLast`: there is news in it when the card comes up, so it is scrolled to. */
-function Asks({ asks, ready, toLast, busy, disabled, onAgain }: { asks: AskView[]; ready: boolean; toLast: boolean; busy: string | null; disabled: boolean; onAgain: (a: AskView) => void }) {
-  const nav = useNav();
+/** How a message without a reply is going. */
+const going = (a: AskView, running: boolean) => (a.status === "sending" ? "Sending…" : a.status === "unsure" ? "Checking whether it arrived…" : running && a.delivery !== "queued" ? "Working on it…" : a.delivery === "queued" ? "Queued: its chat is busy, the reply comes after" : "Reply on its way");
+function useRunning() {
   const threads = useSidebarThreads();
-  const running = (id: string | null) => !!id && threads.threads.some((t) => t.id === id && ["active", "starting", "stopping"].includes(t.status));
-  // What the user just sent, or the news they come back to, is on screen. A reply arriving while they look moves nothing.
+  return (id: string | null) => !!id && threads.threads.some((t) => t.id === id && ["active", "starting", "stopping"].includes(t.status));
+}
+
+/**
+ * What the user wrote on a card, with the replies. One line under the card says how the newest stands; a tap opens it over
+ * the card, and a tap on the line, back or Escape closes it again. The card itself keeps its size and place either way, and
+ * the row with Later and the task's name stays in view. It never opens by itself.
+ */
+function Conversation({ asks, busy, disabled, onAgain }: { asks: AskView[]; busy: string | null; disabled: boolean; onAgain: (a: AskView) => void }) {
+  const nav = useNav();
+  const running = useRunning();
+  const open = nav.tab === "inbox" && nav.here.overlay === "conversation";
+  const last = asks[asks.length - 1]!;
+  const fresh = [...asks].reverse().find((a) => a.status === "answered" && a.answer && !a.seen);
+  const count = asks.length === 1 ? "Your message" : `${asks.length} messages`;
+  const [label, tone, words] =
+    last.status === "failed"
+      ? ["Not sent", "text-destructive", last.text]
+      : last.status !== "answered" && last.stuck
+        ? [NO_REPLY[last.stuck], last.stuck === "late" ? "text-amber-700 dark:text-amber-300" : "text-destructive", ""]
+        : fresh
+          ? ["New reply", "text-blue-600 dark:text-blue-400", plainLine(fresh.answer!.split("\n").find((l) => l.trim()) ?? "")]
+          : [count, "", last.status === "answered" ? last.text : going(last, running(last.thread))];
+  return (
+    <>
+      {open ? (
+        <div id="card-conversation" role="region" aria-label="What you wrote on this card" className="absolute inset-x-0 bottom-11 z-10 max-h-[calc(100%-6rem)] overflow-y-auto overscroll-contain rounded-t-2xl border-t border-foreground/30 bg-background px-3 py-3 shadow-[0_-10px_14px_-6px_rgba(0,0,0,0.35)]">
+          <Asks asks={asks} busy={busy} disabled={disabled} onAgain={onAgain} />
+        </div>
+      ) : null}
+      <button type="button" aria-expanded={open} aria-controls="card-conversation" className="relative z-10 flex h-11 w-full items-center gap-2 border-t bg-muted px-3 text-left text-sm hover:bg-accent" onMouseDown={(e) => e.preventDefault()} onClick={() => (open ? nav.closeOverlay() : nav.openOverlay("conversation"))}>
+        <MessageCircle className={cn("size-4 shrink-0 text-muted-foreground", !open && tone)} />
+        {open ? (
+          <span className="flex-1 font-semibold">Back to the card</span>
+        ) : (
+          <>
+            <span className={cn("font-semibold", words ? "shrink-0" : "min-w-0 flex-1 truncate", tone)}>{label}</span>
+            {words ? <span className="min-w-0 flex-1 truncate text-muted-foreground">{words}</span> : null}
+          </>
+        )}
+        {open ? <ChevronDown className="size-5 shrink-0" /> : <ChevronUp className="size-5 shrink-0" />}
+      </button>
+    </>
+  );
+}
+
+function Asks({ asks, busy, disabled, onAgain }: { asks: AskView[]; busy: string | null; disabled: boolean; onAgain: (a: AskView) => void }) {
+  const nav = useNav();
+  const running = useRunning();
+  // Opened, or written again: the newest message is at the top, its reply below it. A reply that arrives moves nothing.
   const lastRef = useRef<HTMLDivElement>(null);
   const lastId = asks[asks.length - 1]!.id;
-  const at = useRef(toLast ? "" : lastId);
-  useEffect(() => {
-    if (!ready || at.current === lastId) return;
-    at.current = lastId;
-    lastRef.current?.scrollIntoView({ block: "start" });
-  }, [lastId, ready]);
+  useLayoutEffect(() => {
+    const el = lastRef.current, box = el?.closest<HTMLElement>("#card-conversation");
+    if (el && box) box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - 12;
+  }, [lastId]);
   const chatBtn = (id: string | null) =>
     id ? (
       <button type="button" className="min-h-8 text-sm font-medium text-blue-600 hover:underline dark:text-blue-400" onClick={() => nav.openChat(id)}>
@@ -1495,7 +1550,7 @@ function Asks({ asks, ready, toLast, busy, disabled, onAgain }: { asks: AskView[
       </button>
     ) : null;
   return (
-    <section className="flex flex-col gap-2 rounded-xl bg-muted/40 p-2.5" aria-label="What you wrote on this card">
+    <section className="flex flex-col gap-3">
       {asks.map((a, i) => {
         // Answered together with a later message: nothing to say under this one.
         const covered = asks.slice(i + 1).some((x) => x.status === "answered");
@@ -1525,7 +1580,7 @@ function Asks({ asks, ready, toLast, busy, disabled, onAgain }: { asks: AskView[
             ) : covered || a.id !== lastId ? null : (
               <div role="status" className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
                 <Hourglass className="size-3.5" />
-                <span>{a.status === "unsure" ? "Checking whether it arrived…" : running(a.thread) && a.delivery !== "queued" ? "Working on it…" : a.delivery === "queued" ? "Queued: its chat is busy, the reply comes after" : "Reply on its way"}</span>
+                <span>{going(a, running(a.thread))}</span>
                 {chatBtn(a.thread)}
               </div>
             )}

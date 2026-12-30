@@ -337,6 +337,7 @@ h1,h2,h3,p,ul,ol,dl,figure,blockquote{margin:0}
 .k-label{font-size:12px;font-weight:600;color:var(--muted-foreground)}
 .k-actions{position:sticky;bottom:0;z-index:5;margin:auto -14px 0;padding:10px 14px;background:var(--background);display:flex;flex-direction:column;gap:8px}
 .k-actions::before{content:"";position:absolute;left:0;right:0;bottom:100%;height:22px;background:linear-gradient(transparent,var(--background));pointer-events:none}
+@media (max-height:360px){.k-actions{position:static}.k-actions::before{content:none}}
 .k-actions.two{flex-direction:row}.k-actions.two>*{flex:1;text-align:center;justify-content:center}
 .k-gap{height:16px}
 button,.k-btn{font:inherit;color:inherit}
