@@ -23,18 +23,46 @@ it("opens a bb skill's file, refuses a file outside, and says when bb's list fai
   forgetSkills();
   await expect(knowledgeFile(roots(async () => Promise.reject(new Error("bb down"))), bb[0]!.filePath)).rejects.toThrow("bb down");
 });
-it("asks bb once for reads at the same time, uses the old list while a new one is asked for, and reports a failed refresh", async () => {
+it("asks bb once for reads at the same time; if bb can't be asked again, shows the older list and says so", async () => {
   const ok = vi.fn(async () => bb);
   await Promise.all([knowledgeTree(roots(ok)), knowledgeTree(roots(ok))]);
   expect(ok).toHaveBeenCalledTimes(1);
   const now = Date.now();
-  vi.spyOn(Date, "now").mockReturnValue(now + 61_000);
-  const bad = vi.fn(async () => Promise.reject(new Error("bb down")));
-  const t = await knowledgeTree(roots(bad));
+  vi.spyOn(Date, "now").mockReturnValue(now + 11_000);
+  const t = await knowledgeTree(roots(async () => Promise.reject(new Error("bb down"))));
   expect(t.skillGroups[1]!.skills).toHaveLength(1);
-  await new Promise((r) => setTimeout(r, 5));
-  expect((await knowledgeTree(roots(bad))).errors.join()).toContain("bb down");
+  expect(t.errors.join()).toContain("older list is shown: bb down");
   vi.restoreAllMocks();
+});
+// 27 Dec 2026: bb had just started and listed only the plugins loaded so far; 85 minutes later that list was still shown.
+it("a list bb gave while it was starting doesn't stay: read again it is complete at once, opened again it corrects itself", async () => {
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  for (const how of ["fresh", "opened"] as const) {
+    forgetSkills();
+    let started = false;
+    const told = vi.fn();
+    const r = roots(async () => (started ? bb : []));
+    const list = new KnowledgeList(() => r, told);
+    const names = async (fresh = false) => (await list.get(fresh)).skillGroups.flatMap((g) => g.skills.map((s) => s.name));
+    expect(await names()).toEqual(["own"]);
+    started = true;
+    if (how === "fresh") expect(await names(true)).toEqual(["own", "one"]);
+    else {
+      clock.mockReturnValue(now + 85 * 60_000);
+      await names();
+      await vi.waitFor(() => expect(told).toHaveBeenCalledTimes(1));
+      expect(await names()).toEqual(["own", "one"]);
+    }
+  }
+  vi.restoreAllMocks();
+});
+it("opens a file of a skill added since bb was last asked", async () => {
+  let list: typeof bb = [];
+  const r = roots(async () => list);
+  await knowledgeTree(r);
+  list = bb;
+  expect((await knowledgeFile(r, bb[0]!.filePath)).text).toBe("# T\n");
 });
 it("answers the kept list at once, checks it behind the answer, and tells the pages only when something changed", async () => {
   const told = vi.fn();

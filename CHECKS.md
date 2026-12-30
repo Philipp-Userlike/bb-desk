@@ -68,6 +68,7 @@ A release is reviewed against this file. `npm test` checks what code can check w
 
 ## Knowledge
 36. Read-only. It shows everything agents read: notes, rules, skills, and what they are told besides. Keys are masked, files that hold secrets and hidden folders are refused.
+36a. Every skill bb gives agents is there without anyone adding it. A list bb gave while it was starting, or before a skill was added, doesn't stay: "read again" waits for a new one, opening Knowledge corrects it behind the answer.
 37. A missing folder is an empty section, a folder that can't be read is said so.
 37a. An HTML page among the notes is one entry with its note (`page: name.html` in the note's header, the file beside it), marked "Page"; the note is behind the (i). A page without a note is still listed; a missing page is said in red. A page's code is never shown as text or searched.
 37b. Such a page gets nothing: no login, storage, bb or Desk, no request to anywhere, pictures only from the notes folder. What it brings along runs. A script error, something refused, or a page that doesn't start is said above it.

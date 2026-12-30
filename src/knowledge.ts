@@ -186,7 +186,7 @@ export async function knowledgeTree(r: KnowledgeRoots, fresh = false): Promise<K
   } catch (e) {
     if (!isMissing(e)) errors.push(`The skills folder (${r.skillsDir}) couldn't be read: ${(e as Error).message}`);
   }
-  const skillGroups = await skillTree(r, errors);
+  const skillGroups = await skillTree(r, errors, fresh);
   const told = await r.instructions?.get(fresh);
   errors.push(...(told?.errors ?? []));
   const instructions = (told?.folders ?? []).map((f) => ({ name: f.name, files: f.docs.map((d): KFile => ({ path: d.path, title: d.title, size: Buffer.byteLength(d.text), mtime: d.mtime })) }));
@@ -247,8 +247,8 @@ export class KnowledgeList {
 }
 
 /** Every skill as a folder of .md files, grouped: the user's own (the skills folder), then bb's and its plugins'. */
-async function skillTree(r: KnowledgeRoots, errors: string[]): Promise<KTree["skillGroups"]> {
-  const listed = await listedSkills(r, errors);
+async function skillTree(r: KnowledgeRoots, errors: string[], fresh: boolean): Promise<KTree["skillGroups"]> {
+  const listed = await listedSkills(r, errors, fresh ? "now" : "recent");
   const own: KSkill[] = [];
   const bb: KSkill[] = [];
   const skillsReal = await realpath(r.skillsDir).catch(() => r.skillsDir);
@@ -274,7 +274,7 @@ async function skillTree(r: KnowledgeRoots, errors: string[]): Promise<KTree["sk
   ];
 }
 
-let skillCache: { at: number; list: ListedSkill[]; error?: string } | null = null;
+let skillCache: { at: number; list: ListedSkill[] } | null = null;
 let skillAsk: Promise<void> | null = null;
 /** Asks bb for its skills, one request at a time (bb takes seconds for it when the server is busy). */
 function askSkills(list: () => Promise<ListedSkill[]>): Promise<void> {
@@ -286,23 +286,23 @@ function askSkills(list: () => Promise<ListedSkill[]>): Promise<void> {
 /** Only for tests: forgets bb's list. */
 export const forgetSkills = () => void ((skillCache = null), (skillAsk = null));
 
-/** bb's list of skills. Older than 60 s: the last list is used at once and a new one is asked for behind it; if that
- * failed, the reason is in errors. Without any list yet it is waited for; if bb can't be asked, the skills folder only. */
-async function listedSkills(r: KnowledgeRoots, errors: string[]): Promise<ListedSkill[]> {
-  let fromBb: ListedSkill[] = [];
-  if (r.listSkills) {
-    if (skillCache) {
-      if (Date.now() - skillCache.at >= 60_000) askSkills(r.listSkills).catch((e) => skillCache && (skillCache.error = (e as Error).message));
-      if (skillCache.error) errors.push(`bb's list of skills couldn't be read again, so an older list is shown: ${skillCache.error}`);
-      fromBb = skillCache.list;
-    } else
-      try {
-        await askSkills(r.listSkills);
-        fromBb = skillCache!.list;
-      } catch (e) {
-        errors.push(`bb's list of skills couldn't be read, so only the skills folder is shown: ${(e as Error).message}`);
-      }
-  }
+/** bb's list younger than this counts as recent. */
+const SKILLS_RECENT_MS = 10_000;
+/**
+ * bb's list of skills. `now`: asked for after this moment. `recent`: asked for again when it isn't recent. Both wait for
+ * bb: a list from before can lack skills (while bb starts it lists only the plugins it has loaded so far), and nothing
+ * would say so. The page doesn't wait for it, KnowledgeList answers with its kept list. `kept`: whatever list there is.
+ * If bb can't be asked, the last list is used, or the skills folder only, and the reason is in errors.
+ */
+async function listedSkills(r: KnowledgeRoots, errors: string[], want: "now" | "recent" | "kept"): Promise<ListedSkill[]> {
+  if (r.listSkills && (want === "now" || !skillCache || (want === "recent" && Date.now() - skillCache.at >= SKILLS_RECENT_MS)))
+    try {
+      if (want === "now") await skillAsk?.catch(() => {});
+      await askSkills(r.listSkills);
+    } catch (e) {
+      errors.push(`bb's list of skills couldn't be read${skillCache ? " again, so an older list is shown" : ", so only the skills folder is shown"}: ${(e as Error).message}`);
+    }
+  const fromBb = (r.listSkills && skillCache?.list) || [];
   // The user's skills folder too, whatever bb lists (one entry per SKILL.md).
   const out: ListedSkill[] = [...fromBb];
   for (const e of await readdir(r.skillsDir, { withFileTypes: true }).catch(() => [])) {
@@ -329,7 +329,8 @@ async function allowed(r: KnowledgeRoots, path: string): Promise<string> {
   // The rules, the notes and the user's own skills open without asking bb; only a file elsewhere needs bb's list of skills.
   if (files.includes(real) || (await under([r.memoryDir, r.skillsDir, ...(r.chiefMemoryDir ? [r.chiefMemoryDir] : [])]))) return real;
   const errors: string[] = [];
-  if (await under((await listedSkills(r, errors)).map((s) => dirname(s.filePath)))) return real;
+  // A skill that isn't in the list at hand may be new: bb is asked again before the file is refused.
+  for (const want of ["kept", "now"] as const) if (await under((await listedSkills(r, errors, want)).map((s) => dirname(s.filePath)))) return real;
   throw new Error(`${path} is outside the knowledge folders.${errors.length ? ` (${errors.join("; ")})` : ""}`);
 }
 
