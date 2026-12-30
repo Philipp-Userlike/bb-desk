@@ -25,6 +25,11 @@ function read(dir: string): Part[] {
     .map((f) => parsePart(f.slice(0, -3), readFileSync(join(dir, f), "utf8"), join(dir, f)));
 }
 
+/** The diff colours are for signs and edges: as the background of a line they leave its text unreadable, dark and light.
+ *  They are for parts, so a card or page whose own styles name them is taken to draw its own diff. Code that is shown may name them. */
+export const drawsOwnDiff = (html: string) =>
+  [...html.matchAll(/<style(?![^>]*data-parts)[^>]*>([\s\S]*?)<\/style>|\sstyle\s*=\s*("[^"]*"|'[^']*')/gi)].some((m) => /var\(\s*--diff-(added|removed)\b/.test(m[1] ?? m[2]!));
+
 /** The HTML with the parts it uses written in front of it, and their names. */
 export function withParts(html: string, parts: Part[]): { html: string; used: string[] } {
   const used = parts.filter((p) => new RegExp(`(^|[^\\w-])k-${p.name}(?![\\w])`).test(html));

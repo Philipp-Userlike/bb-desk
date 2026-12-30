@@ -12,7 +12,7 @@ import { Runs } from "./runs.js";
 import { sideTally } from "./runs-view.js";
 import { CASE_BUTTONS, verdictForAgents } from "./verdict.js";
 import { KINDS, Voice } from "./voice.js";
-import { withParts, type Part } from "./parts.js";
+import { drawsOwnDiff, withParts, type Part } from "./parts.js";
 import { leftForDesk, unknownAnswers } from "./screen.js";
 
 const out = (v: unknown) => ({ exitCode: 0, stdout: JSON.stringify(v, null, 2) + "\n" });
@@ -170,9 +170,11 @@ const taskOf = (store: Store, ctx: PluginCliContext, id: string | undefined) => 
 const jsonFlag = { type: "boolean", hidden: true, description: "Output is always JSON" } as const;
 
 export function deskCli(desk: Desk, oldChats: () => Promise<unknown>, library: () => { dir: string; parts: Part[] }, setup: (v: { chief?: string; tellAgents?: boolean; memoryDir?: string; rulesFile?: string }) => Promise<Record<string, unknown>>) {
-  /** A card's own screen from a file, with the library's parts it uses written into it. */
-  const readScreen = async (path: string) => {
-    const raw = await readServerFile(path, MAX_RAW_BYTES, "--screen-file");
+  /** A card's own screen, or the page behind it, from a file, with the library's parts it uses written into it. */
+  const readDrawn = async (path: string, what: "--screen-file" | "--page-file") => {
+    const raw = await readServerFile(path, MAX_RAW_BYTES, what);
+    if (drawsOwnDiff(raw))
+      throw new PluginCliError(`${what} draws a diff of its own (--diff-added, --diff-removed). Use the part k-diff, for code and for text: it is readable on a phone, dark and light. Nothing was written.`, { code: "invalid", hint: "bb desk card parts diff" });
     let parts: Part[];
     try {
       parts = library().parts;
@@ -395,9 +397,9 @@ export function deskCli(desk: Desk, oldChats: () => Promise<unknown>, library: (
             if (!options["new-task"] && options.topic) throw new PluginCliError("--topic on card new only goes with --new-task.", { code: "invalid" });
             if (!options["new-task"] && !options.task && !(ctx.threadId && store.chatTask(ctx.threadId)))
               throw new PluginCliError("Every card belongs to a task, and this chat isn't linked to one: nothing was written.", { code: "no_task", hint: 'Give --task task_… (bb desk task list), or --new-task "<title>" --priority now|soon|later to make its task in the same step.' });
-            const page = options["page-file"] ? await readServerFile(options["page-file"], MAX_RAW_BYTES, "--page-file") : null;
+            const page = options["page-file"] ? (await readDrawn(options["page-file"], "--page-file")).html : null;
             const html = options["html-file"] ? await readServerFile(options["html-file"], MAX_FACE_BYTES, "--html-file") : null;
-            const screen = options["screen-file"] ? await readScreen(options["screen-file"]) : null;
+            const screen = options["screen-file"] ? await readDrawn(options["screen-file"], "--screen-file") : null;
             let responsible = options.responsible === undefined ? (ctx.threadId ?? null) : options.responsible;
             // A responsible chat that is archived or gone can't answer: the card goes to its task's chat or the chief.
             let note: string | undefined;
@@ -443,7 +445,7 @@ export function deskCli(desk: Desk, oldChats: () => Promise<unknown>, library: (
           return guard(async () => {
             if (options["screen-file"] === undefined && !options.priority && !options.later && !options.inbox) throw new PluginCliError("Give --screen-file, --priority, --later or --inbox.", { code: "invalid" });
             const c0 = store.mustCard(positionals.card);
-            const screen = options["screen-file"] ? await readScreen(options["screen-file"]) : null;
+            const screen = options["screen-file"] ? await readDrawn(options["screen-file"], "--screen-file") : null;
             const notes = screen ? screenNotes(screen.html, c0) : [];
             let c = store.setCard(c0.id, { ...(options["screen-file"] !== undefined ? { screen: screen?.html ?? null, screenDir: screen?.dir } : {}), ...(options.priority ? { priority: options.priority === "task" ? null : options.priority } : {}) }, by(ctx));
             if (options.later || options.inbox) c = store.setLater(c0.id, !!options.later, by(ctx));
@@ -474,7 +476,7 @@ export function deskCli(desk: Desk, oldChats: () => Promise<unknown>, library: (
         },
         async run({ options }) {
           return guard(async () => {
-            const s = await readScreen(options["screen-file"]!);
+            const s = await readDrawn(options["screen-file"]!, "--screen-file");
             if (!isAbsolute(options.out!)) throw new PluginCliError("--out needs an absolute path.", { code: "invalid" });
             await writeFile(options.out!, previewDocument(s.html, s.dir, !!options.light), "utf8");
             return out({ ok: true, file: options.out, parts: s.used, buttons: [...s.html.matchAll(/data-answer="([^"]*)"/g)].map((m) => m[1]) });
