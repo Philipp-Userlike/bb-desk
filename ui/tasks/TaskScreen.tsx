@@ -104,6 +104,7 @@ function Body({ t, chats, jobs, onOpenTask, onNewInside, reload }: { t: TaskDeta
   const s = staleness(t, chats, nav.chief);
   const resp = t.responsible ? chats.get(t.responsible) : undefined;
   const openCards = t.cards.filter((c) => c.state === "open" || c.state === "sending");
+  const forLater = openCards.filter((c) => c.forLater).length;
   const [prioOpen, setPrioOpen] = useState(false);
   const [datesOpen, setDatesOpen] = useState(() => !!(readDraft(`date:${t.id}:Due`) ?? readDraft(`date:${t.id}:Comes back`)));
   const [actOpen, setActOpen] = useState(false);
@@ -218,7 +219,7 @@ function Body({ t, chats, jobs, onOpenTask, onNewInside, reload }: { t: TaskDeta
           Activity
           <span className="flex items-center gap-3 pl-1 font-normal">
             {t.openCards ? <InboxSign n={t.openCards} /> : null}
-            {openCards.length > t.openCards ? <span className="flex items-center gap-1" aria-label={`${openCards.length - t.openCards} for later`}><LaterSign /> {openCards.length - t.openCards}</span> : null}
+            {forLater ? <span className="flex items-center gap-1" aria-label={`${forLater} for later`}><LaterSign /> {forLater}</span> : null}
             {t.results.length ? <span className="flex items-center gap-1" aria-label="results"><FileText className="size-3.5" /> {t.results.length}</span> : null}
             {t.chats.length ? <span className="flex items-center gap-1" aria-label="chats"><MessageCircle className="size-3.5" /> {t.chats.length}</span> : null}
             {t.jobs.length ? <span className="flex items-center gap-1" aria-label="jobs"><Repeat className="size-3.5" /> {t.jobs.length}</span> : null}
@@ -235,7 +236,7 @@ function Body({ t, chats, jobs, onOpenTask, onNewInside, reload }: { t: TaskDeta
                 <button type="button" onClick={() => nav.openCard(c.id)} className="flex min-h-12 w-full items-center gap-2 px-3 py-2 text-left hover:bg-accent/60">
                   <span className="min-w-0 flex-1 text-[15px]">{c.title}</span>
                   {c.forLater ? <LaterSign /> : null}
-                  {c.answerReady ? <span className="shrink-0 text-xs font-medium text-blue-600 dark:text-blue-400">answer ready</span> : null}
+                  {c.answerReady ? <span className="shrink-0 text-xs font-medium text-blue-600 dark:text-blue-400">answer ready</span> : c.withAgent ? <span className="shrink-0 text-xs text-muted-foreground">waiting for a reply</span> : null}
                   <span className="shrink-0 text-xs text-muted-foreground">{ago(c.arrivedAt ?? c.createdAt)}</span>
                   <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
                 </button>

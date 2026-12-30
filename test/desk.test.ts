@@ -36,6 +36,12 @@ function setup() {
     async timeline() {
       return { rows: [], older: null };
     },
+    async queued() {
+      return [];
+    },
+    async lastError() {
+      return null;
+    },
     async automations() {
       return fake.autos;
     },
@@ -556,7 +562,7 @@ describe("the user's taps, content checked", () => {
     const c = s.store.createCard({ task: t.id, title: "Which router?" }, "t");
     const ask = await s.desk.askOnCard(c.id, "Enough?");
     const sentText = s.fake.sent.at(-1)!.text;
-    await s.desk.collectAnswers(); // empty chat: complete, not found
+    await s.desk.collectAnswers(undefined, Date.now() + 61_000); // empty chat: complete, not found
     expect(s.store.problems().some((p) => p.key === `collect-miss:${ask.id}`)).toBe(true);
     s.fake.timeline = async () => ({ rows: [{ role: "user", text: sentText, createdAt: ask.at + 1 }, { role: "assistant", text: "Yes.", createdAt: ask.at + 2 }] as never, older: null });
     await s.desk.collectAnswers();

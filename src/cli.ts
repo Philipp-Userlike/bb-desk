@@ -220,7 +220,7 @@ export function deskCli(desk: Desk, oldChats: () => Promise<unknown>, library: (
     name: "desk",
     summary: "Desk: topics, tasks, the cards in the user's inbox, and which chat works on what.",
     description:
-      "A task is something to get done or keep running, under a topic; it can hold smaller tasks, has a priority (now/soon/later), an optional due date, one line where it stands, and one responsible chat. A card is how a task reaches the user (a find, a question, a draft, a result): written once, answered in one step, then gone. Their answers and questions on a card come to its responsible chat as messages starting with [Desk].",
+      "A task is something to get done or keep running, under a topic; it can hold smaller tasks, has a priority (now/soon/later), an optional due date, one line where it stands, and one responsible chat. A card is how a task reaches the user (a find, a question, a draft, a result): written once, answered in one step, then gone. Their answers and what they write on a card come to its responsible chat as messages with a [Desk] line, which says what to do.",
     commands: {
       setup: cliCommand({
         summary: "Set Desk up: the calling chat becomes the chief (or --chief), and every agent is told about Desk from its next session on.",
@@ -491,22 +491,48 @@ export function deskCli(desk: Desk, oldChats: () => Promise<unknown>, library: (
           return guard(() => {
             const c = store.closeCard(positionals.card, options.note ?? null, by(ctx));
             desk["bb"].changed();
+            const wrote = store.asks(c.id).some((a) => a.status !== "failed" && a.status !== "resent");
+            return out({ ok: true, ...(wrote ? { note: "The user had written on this card. It is in their list “Answered” as taken back, with your reply to them. When their words settle a card, bb desk card done is the command." } : {}), card: cardView(c) });
+          });
+        },
+      }),
+      "card done": cliCommand({
+        summary: "The user's own words settled this card: it leaves their inbox and counts as answered with those words.",
+        description: "Run it before you carry out what they decided. It is refused when they tapped an answer or wrote again meanwhile: then go by that, so nothing is done twice. For a question or a remark don't run it: your reply to the message is shown under the card, which stays open. The same when their words decide something and also ask something: reply first, and the card stays.",
+        positionals: [{ name: "card", description: "card_…", required: true }, { name: "message", description: "ask_…, the message that settled it (its id stands at the end of it); needed when they wrote more than once" }],
+        options: { json: jsonFlag },
+        async run({ positionals }, ctx) {
+          return guard(() => {
+            const r = store.settle(positionals.card, positionals.message, by(ctx));
+            desk["bb"].changed();
+            return out({ ok: true, ...(r.already ? { note: "This card was already done with that message." } : {}), next: `The card is out of their inbox. Their words: “${r.card.answer}”. Carry out what they decided, then reply in a line or two. Do these words also ask something? Then answer that in the same reply, in full: it is shown to them as a new reply. If you only know it later: bb desk card reply ${r.card.id} ${r.card.settled_by} --text "…"`, card: cardView(r.card) });
+          });
+        },
+      }),
+      "card reply": cliCommand({
+        summary: "Add a reply to what the user wrote on a card, after your turn on it ended (what a helper found out later, say). An open card is in their inbox again with it; of one that is over it is shown to them as a new reply.",
+        positionals: [{ name: "card", description: "card_…", required: true }, { name: "message", description: "ask_…, the message it replies to; needed when they wrote more than once" }],
+        options: { text: { type: "string", required: true, description: "The reply (Markdown), in full: the user reads it under the card" }, json: jsonFlag },
+        async run({ options, positionals }, ctx) {
+          return guard(() => {
+            const c = store.addReply(positionals.card, positionals.message, options.text, by(ctx));
+            desk["bb"].changed();
             return out({ ok: true, card: cardView(c) });
           });
         },
       }),
       "card show": cliCommand({
-        summary: "Show a card, with the questions the user asked on it and the answers.",
+        summary: "Show a card, with what the user wrote on it and the replies.",
         positionals: [{ name: "card", description: "card_…", required: true }],
         async run({ positionals }) {
           return guard(() => {
             const c = store.mustCard(positionals.card);
-            return out({ ...cardView(c), ...(c.screen ? { screen: c.screen } : {}), page: c.page ? `${Buffer.byteLength(c.page)} bytes of HTML` : null, questions: store.asks(c.id).map((a) => ({ id: a.id, question: a.text, at: new Date(a.at).toISOString(), status: a.status, answer: a.answer, error: a.error })) });
+            return out({ ...cardView(c), ...(c.screen ? { screen: c.screen } : {}), page: c.page ? `${Buffer.byteLength(c.page)} bytes of HTML` : null, questions: store.asks(c.id).map((a) => ({ id: a.id, question: a.text, at: new Date(a.at).toISOString(), status: a.status, ...(a.stuck ? { noReply: a.stuck } : {}), answer: a.answer, error: a.error })) });
           });
         },
       }),
       "card list": cliCommand({
-        summary: "Cards: the user's inbox in their order, then their \"For later\" list (position null, forLater set) (default); a task's open cards; or recently answered ones.",
+        summary: "Cards: the user's inbox in their order, then those waiting for a reply to what they wrote (position null, waitingForReply), then their \"For later\" list (position null, forLater set) (default); a task's open cards; or recently answered ones.",
         options: {
           task: { type: "string", description: "Only this task's open cards" },
           answered: { type: "boolean", description: "Recently answered or closed cards instead (newest first, 50)" },
@@ -525,7 +551,7 @@ export function deskCli(desk: Desk, oldChats: () => Promise<unknown>, library: (
             }
             if (options.answered) return out(store.recentCards(50).map(cardView));
             if (options.task) return out(store.cardsOf(store.mustTask(options.task).id).map(cardView));
-            return out([...store.inbox().map((c, i) => ({ position: i + 1 as number | null, c })), ...store.later().map((c) => ({ position: null, c }))].map(({ position, c }) => ({ position, ...cardView(c), taskTitle: c.task.title, priority: c.priority ?? c.task.priority })));
+            return out([...store.inbox().map((c, i) => ({ position: i + 1 as number | null, c })), ...store.asked().map((c) => ({ position: null, c, waitingForReply: true })), ...store.later().map((c) => ({ position: null, c }))].map(({ c, ...x }) => ({ ...x, ...cardView(c), taskTitle: c.task.title, priority: c.priority ?? c.task.priority })));
           });
         },
       }),

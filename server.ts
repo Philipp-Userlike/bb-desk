@@ -1,7 +1,7 @@
 // Desk: an app for working with your agents. Topics, tasks and cards live in this plugin's own database;
 // chats stay in bb (linked by id). Agents write through `bb desk …`; the app (app.tsx) reads and acts through rpc.
 // Plain facts are handled here by code: a responsible chat archived (the chief takes over), a job run failed (a
-// card), dates reached (cards), answers to questions on cards (read back from the chat).
+// card), dates reached (cards), replies to what the user wrote on cards (read back from the chat).
 import { PluginCliError, experimental_BbHttpError as BbHttpError, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { Conflict, Invalid, NotFound, Store } from "./src/store.js";
@@ -208,6 +208,17 @@ export default async function plugin(bb: BbPluginApi) {
       const r = (await bb.sdk.threads.timeline({ threadId, segmentLimit: 12, deferContent: true, ...(older ? { beforeAnchorId: older.anchorId, beforeAnchorSeq: older.anchorSeq } : {}) } as never)) as unknown as { rows?: TimelineRow[]; timelinePage?: { olderCursor?: { anchorId: string; anchorSeq: number } | null } };
       return { rows: r.rows ?? [], older: r.timelinePage?.olderCursor ?? null };
     },
+    async queued(threadId) {
+      const r = (await bb.sdk.threads.queue.list()) as unknown;
+      if (!Array.isArray(r)) throw new Error("bb's queue list has another form than Desk knows");
+      return (r as Record<string, unknown>[]).filter((x) => x.threadId === threadId).map((x) => ((x.content ?? []) as { text?: string }[]).map((c) => c.text ?? "").join("\n"));
+    },
+    async lastError(threadId) {
+      const r = (await bb.sdk.threads.events.list({ threadId, order: "desc", limit: 1, types: ["provider/error", "system/error"] } as never)) as unknown;
+      const e = (Array.isArray(r) ? r : ((r as { events?: unknown[] }).events ?? []))[0] as { data?: { detail?: unknown; message?: unknown } } | undefined;
+      const m = e?.data?.detail ?? e?.data?.message;
+      return typeof m === "string" && m.trim() ? m.trim().split("\n")[0]!.replace(/^(.{160}).+$/, "$1…") : null;
+    },
     async automations() {
       const r = (await bb.sdk.plugins.callRpc({ pluginId: "automations", method: "automations_overview", input: null, outputSchema: z.any() })) as { automations?: { automation: Automation }[] };
       return (r.automations ?? []).map((x) => x.automation);
@@ -413,13 +424,13 @@ export default async function plugin(bb: BbPluginApi) {
   bb.rpc.register(rpcContract, {
     overview: (): Overview => ({ counts: store.counts(), problems: store.problems().map(problemView), chief: deskSettings().chief, tellAgents: cfg.tellAgents, now: Date.now() }),
     inbox: () => store.inbox().map((c) => cardView(store, c, c.task)),
-    inboxAll: () => store.db.transaction((): InboxView => ({ waiting: store.inbox().map((c) => cardView(store, c, c.task)), later: store.later().map((c) => cardView(store, c, c.task)) }))(),
+    inboxAll: () => store.db.transaction((): InboxView => ({ waiting: store.inbox().map((c) => cardView(store, c, c.task)), asked: store.asked().map((c) => cardView(store, c, c.task)), replies: store.newReplies().map((c) => answeredView(c, store.asks(c.id))), later: store.later().map((c) => cardView(store, c, c.task)) }))(),
     cardLater: ({ id, later, kept }) => plain(() => {
       const c = store.setLater(id, later, "user", kept);
       changed();
       return cardView(store, c);
     }),
-    cardsAnswered: ({ before }) => store.answeredCards(before, ANSWERED_PAGE).map(answeredView),
+    cardsAnswered: ({ before }) => store.answeredCards(before, ANSWERED_PAGE).map((c) => answeredView(c, store.asks(c.id))),
     card: ({ id, light }) => plain(() => cardFull(store, store.mustCard(id), light)),
     cardImage: ({ id, key }) => plain(() => {
       const i = store.cardImage(id, key);
@@ -445,8 +456,8 @@ export default async function plugin(bb: BbPluginApi) {
         return cardView(store, c);
       }),
     cardAnswer: ({ id, answer, requestId }) => tap(requestId, "cardAnswer", requestRef(id, answer), async () => cardView(store, await desk.answer(id, answer, { wait: false }))),
-    cardAsk: ({ id, text, requestId }) => tap(requestId, "cardAsk", requestRef(id, text), async () => {
-      await desk.askOnCard(id, text);
+    cardAsk: ({ id, text, again, requestId }) => tap(requestId, "cardAsk", requestRef(id, text), async () => {
+      await desk.askOnCard(id, text, { wait: false, again });
       return cardView(store, store.mustCard(id));
     }),
     cardSeen: ({ id }) => {
@@ -640,7 +651,14 @@ export default async function plugin(bb: BbPluginApi) {
     }
   });
   bb.events.on("thread.idle", (e: Ev) => {
-    if (e.thread?.id) safely("reading an answer to a question on a card", () => desk.collectAnswers(String(e.thread!.id)));
+    if (e.thread?.id) safely("reading a reply to what you wrote on a card", () => desk.collectAnswers(String(e.thread!.id)));
+  });
+  // Its chat stopped with an error or is gone: the card says so at once, not a minute later.
+  bb.events.on("thread.failed", (e: Ev) => {
+    if (e.thread?.id) safely("reading a reply to what you wrote on a card", () => desk.collectAnswers(String(e.thread!.id)));
+  });
+  bb.events.on("thread.archived", (e: Ev) => {
+    if (e.thread?.id) safely("reading a reply to what you wrote on a card", () => desk.collectAnswers(String(e.thread!.id)));
   });
 
   // ---------------------------------------------------------------- the plugin's own schedule
@@ -705,7 +723,7 @@ export default async function plugin(bb: BbPluginApi) {
     lastReconcile = Date.now();
     const ids = new Set<string>();
     for (const t of store.tasks()) if (t.responsible) ids.add(t.responsible);
-    for (const c of [...store.inbox(), ...store.later()]) if (c.responsible) ids.add(c.responsible);
+    for (const c of [...store.inbox(), ...store.asked(), ...store.later()]) if (c.responsible) ids.add(c.responsible);
     const list = [...ids];
     for (let i = 0; i < list.length; i += 200) {
       const r = (await bb.sdk.threads.list({ limit: 200, threadIds: list.slice(i, i + 200), archived: "all" } as never)) as unknown as Record<string, unknown>[] | { threads?: Record<string, unknown>[] };

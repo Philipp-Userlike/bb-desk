@@ -73,9 +73,11 @@ bb desk card new   --title "…" --context "…" [--task task_… | --new-task "
 bb desk card set   card_… [--screen-file /abs/card.html] [--priority now|soon|later|task] [--later | --inbox]   # redraw or reorder an open card, or move it to "For later" and back
 bb desk card parts [name]                            # the library of parts for drawn cards; with a name: its example
 bb desk card preview --screen-file /abs/card.html --out /abs/out.html [--light]   # as the user would see it, nothing is sent
-bb desk card close card_… [--note "…"]
+bb desk card done  card_… [ask_…]                    # what the user wrote on it settles it: it leaves the inbox, answered with those words
+bb desk card reply card_… [ask_…] --text "…"         # a reply to what the user wrote on it, after your turn on it ended
+bb desk card close card_… [--note "…"]               # take it back
 bb desk card show  card_…
-bb desk card list  [--task task_…] [--answered]       # default: the user's inbox in their order, then their "For later" list
+bb desk card list  [--task task_…] [--answered]       # default: the user's inbox in their order, then those waiting for a reply, then their "For later" list
 bb desk card list  --ref "…"                         # every card with that ref, any state, oldest first
 bb desk card list  --since 2026-12-21T07:00:00Z [--ref-prefix "…"]   # answered or closed since, oldest first
 ```
@@ -139,7 +141,7 @@ ids, file paths or reference codes on the card; ids for your own bookkeeping go 
   - `card new --later` puts a card there from the start: for something the user can only do in a certain place or at a
     certain time, and can't just decide.
     Whether that is so is yours to judge, card by card; the inbox is where the user looks on their own.
-  Closing works as in the inbox. A question the user asks on such a card, and your reply, stay with it there. `card set --inbox`
+  Closing works as in the inbox. What the user writes on such a card, and your reply, stay with it there. `card set --inbox`
   takes a card out again; one the user put there is theirs to take out, unless the user told you to.
 - Two kinds of lines, and they look different. Ask of each line: does the user have to answer it?
   - No: `--fact "label|detail"`, plain text, no buttons (what a yes means, a price, what was not checked). At most 30.
@@ -158,10 +160,20 @@ ids, file paths or reference codes on the card; ids for your own bookkeeping go 
   below. `--screen-file` has the whole screen.
 - What a card asks is never changed: to correct it, `card close` and a new card. Its drawing and its priority can be
   (`card set`); the card the user has on screen stays as it is until the user comes back to it.
-- The user's answer (button, own words, rows, page) arrives in the responsible chat as their own message: their words, then
-  `---` and `[Desk] Answer to your card "…" in task "…". The card has left the inbox. (card_…, task_…)`. A question
-  ends with `[Desk] Question on your card "…". (card_…, ask_…, task_…)`. The agent's reply to that
-  question message is read back by Desk and shown under the card. The user reads these lines too: names first, ids last.
+- The user's answer (button, a form on the card, rows, page) arrives in the responsible chat as their own message: their words, then
+  `---` and `[Desk] Tapped on your card "…" in task "…". The card has left the inbox. (card_…, task_…)`.
+- What the user writes in the field of a card arrives the same way, with `[Desk] Written on your card "…" in task "…". The card is
+  still open; …  (card_…, ask_…, task_…)`. The agent judges from the words:
+  - A question or a remark: reply. Desk reads the agent's reply to that message back and shows it under the card, which stays open
+    with its buttons.
+  - The words settle the card: `bb desk card done card_… ask_…` first, then carry it out, then a reply in a line or two. The
+    card leaves the inbox and stands under "Answered" with the user's words and the reply. The command is refused when the
+    user tapped an answer or wrote again meanwhile, and says which: so nothing is carried out twice or against their last word.
+  - Both (they decide and also ask something), or not sure: reply and leave it open.
+  - A reply that comes after the card has left the inbox doesn't bring it back: it is shown to the user as a new reply, whole.
+  - The turn ends before the reply is known (a helper is looking): say so; later `bb desk card reply card_… ask_… --text "…"`.
+  Until the reply is there the card isn't counted as waiting and doesn't come up with Next. If none comes (the chat stopped with an
+  error, was closed, ended without a word, or half an hour went by), the card is back in the inbox and says why.
 
 ### Card faces (`--html-file`)
 

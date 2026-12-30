@@ -1,6 +1,7 @@
 // Inbox: the cards waiting for the user, one at a time, in their order (priority, then due date, then age). The user answers
-// with a tap, a sentence, the rows of a group, or the card's page; or asks a question right on the card (version A:
-// a small chat under it, the card keeps its buttons). Next skips without answering. "All" lists every card by
+// with a tap, the rows of a group, or the card's page; or writes on the card: one Send, a small chat under the card, which keeps
+// its buttons. Its agent decides from the words whether the card is done (then it leaves) or replies there. Until then the card
+// waits for the agent, not for the user: not counted, not in Next, under "Waiting for a reply" in the list. Next skips without answering. "All" lists every card by
 // title. The card the user is reading doesn't change: it is shown as it was when it came up. A card that is no longer
 // waiting (answered elsewhere, taken back) isn't held on screen: the next one shows.
 // Later (at the top left of every card, away from its answers and from Next) puts a card in "For later": not counted,
@@ -8,7 +9,7 @@
 // bar, and on the empty inbox. Under it are the cards the user answered, each opening the chat its answer went to: the
 // reply is there. An open card has that chat beside Later. A card opened from For later is answered as usual; "To inbox" is where Later was.
 import { experimental_useSidebarThreads as useSidebarThreads } from "@get-bb/plugin-sdk/app";
-import { scrollBeside } from "../mouse.js";
+import { enterSends, scrollBeside } from "../mouse.js";
 import { Markdown } from "../Md.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -17,7 +18,7 @@ import { ANSWERED_PAGE, MAX_WRITTEN } from "../../src/limits.js";
 import { AlertBox, ErrorLine, TITLE, TooLong, ago, cn, dueInfo, isLong, when } from "../bits.js";
 import { TapError, dropAsk, errText, keepAsk, keptAsks, settleRequest, tapCall, useDeskRpc, useLive, useNav, withTimeout } from "../data.js";
 import { loc, locKey } from "../route.js";
-import { ChevronDown, ChevronRight, Clock, FileText, Inbox as InboxIcon, MessageCircle } from "lucide-react";
+import { ArrowUp, ChevronDown, ChevronRight, Clock, FileText, Hourglass, Inbox as InboxIcon, MessageCircle } from "lucide-react";
 import { DueSign, LaterSign, PrioFlag } from "../signs.js";
 import { PageFrame, type JsonValue, type Mark, type PageStore } from "../page/Page.js";
 import { CardFace } from "../card/CardFace.js";
@@ -40,7 +41,7 @@ type Flash = { text: string; tone: "ok" | "info" };
 
 /** A tap in the one-line status line: its tap area reaches over the line's own height, which stays as it is. */
 const LINE_BTN = "relative z-20 shrink-0 px-1 font-semibold text-blue-600 underline-offset-2 after:absolute after:-inset-x-3 after:-bottom-1.5 after:-top-4 after:content-[''] hover:underline disabled:opacity-50 dark:text-blue-400";
-/** One look for every answer button (options, draft buttons, group Send / All N: No, Ask / Send as answer): the app
+/** One look for every answer button (options, draft buttons, group Send / All N: No): the app
  * suggests no answer, so no button is stronger than another. Size and layout may differ; outline, weight and colour don't. */
 const ANSWER_BTN = "rounded-full border border-foreground/50 px-4 text-sm font-semibold hover:bg-accent disabled:opacity-40";
 /** A choice: one full-width row each. */
@@ -50,8 +51,11 @@ export function Inbox() {
   const rpc = useDeskRpc();
   const nav = useNav();
   const live = useLive((r) => r.call("inboxAll", null) as Promise<InboxView>, [], 20_000);
-  /** The cards waiting (not those in For later). */
+  /** The cards waiting for the user (not those waiting for a reply or in For later). */
   const cards = live.data?.waiting;
+  const askedCards = live.data?.asked;
+  /** Every open card, wherever it is. */
+  const everyCard = useMemo(() => (live.data ? [...live.data.waiting, ...live.data.asked, ...live.data.later] : []), [live.data]);
   /** The card the user opened from For later (or by its address): it is on screen although it isn't waiting. */
   const [openedLater, setOpenedLater] = useState<string | null>(null);
   const [currentId, setCurrentId] = useState<string | null>(null);
@@ -74,8 +78,8 @@ export function Inbox() {
   // The text the user is typing and the user's ✓/✕ marks are kept per card on this device (ui/drafts.ts): a release, a reload or a
   // closed app doesn't take them.
   useDrafts();
-  /** A question being sent: it stays in the field until Desk confirms it, but is no longer an unsent text. */
-  const [asking, setAsking] = useState<{ id: string; text: string } | null>(null);
+  /** A text being sent: from the tap on it stands under the card, and the field is free for the next one. `after`: how many stood there before. */
+  const [asking, setAsking] = useState<{ id: string; text: string; after: number } | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   /** Where the card's answer field sits: always on screen, above Next. */
   const [composerSlot, setComposerSlot] = useState<HTMLDivElement | null>(null);
@@ -142,7 +146,9 @@ export function Inbox() {
 
   /** The user's For later list, without cards just answered here. */
   const later = useMemo(() => (live.data?.later ?? []).filter((c) => fates[c.id] !== "pending" && fates[c.id] !== "done"), [live.data, fates]);
-  const byId = (id: string | null) => (id ? (cards?.find((c) => c.id === id) ?? live.data?.later.find((c) => c.id === id)) : undefined);
+  /** Cards waiting for a reply to what the user wrote on them. */
+  const asked = useMemo(() => (askedCards ?? []).filter((c) => fates[c.id] !== "pending" && fates[c.id] !== "done"), [askedCards, fates]);
+  const byId = (id: string | null) => (id ? everyCard.find((c) => c.id === id) : undefined);
   // A card in For later is on screen only when the user opened it from there; put there elsewhere, it makes room.
   const found = byId(currentId);
   const liveCurrent = found && (!found.forLater || openedLater === currentId) ? found : undefined;
@@ -153,8 +159,11 @@ export function Inbox() {
   const current = currentId && shown.current?.id === currentId ? shown.current : null;
   const gone = !!current && !!cards && !liveCurrent; // answered or taken back elsewhere
   const readyElsewhere = queue.filter((c) => c.answerReady && c.id !== currentId);
-  const laterMark = later.some((c) => fates[c.id] === "back" && c.id !== currentId) ? "back" : later.some((c) => c.answerReady && c.id !== currentId) ? "ready" : null;
-  const cameBack = queue.filter((c) => fates[c.id] === "back" && c.id !== currentId);
+  /** Troubles with what the user wrote (not sent, no reply) that they have seen on the card: news only once. */
+  const [troublesSeen, setTroublesSeen] = useState<string[]>([]);
+  const isBack = (c: CardView) => fates[c.id] === "back" || (!!c.trouble && !troublesSeen.includes(c.trouble));
+  const laterMark = later.some((c) => isBack(c) && c.id !== currentId) ? "back" : later.some((c) => c.answerReady && c.id !== currentId) ? "ready" : null;
+  const cameBack = queue.filter((c) => isBack(c) && c.id !== currentId);
   /** An answer's outcome, from wherever it is learnt (the tap's reply, asking Desk, the inbox): marks the card, and
    * the status line if it is about that answer. One that came back is read again so it is in the queue at once. */
   const outcome = (id: string, state: Outgoing["state"], extra: { to?: string | null; why?: string } = {}) => {
@@ -172,11 +181,11 @@ export function Inbox() {
   // A pending answer whose card the inbox now lists as unsure (bb didn't confirm it): back.
   useEffect(() => {
     if (!cards) return;
-    for (const c of [...cards, ...live.data!.later]) if (fates[c.id] === "pending" && c.unsure) outcome(c.id, "unsure", { to: c.unsure.chat });
+    for (const c of everyCard) if (fates[c.id] === "pending" && c.unsure) outcome(c.id, "unsure", { to: c.unsure.chat });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cards]);
   const titles = useRef<Record<string, string>>({});
-  for (const c of [...(cards ?? []), ...(live.data?.later ?? [])]) titles.current[c.id] = c.title;
+  for (const c of everyCard) titles.current[c.id] = c.title;
   /** While an answer is being sent: ask Desk how it went, until bb confirmed it or it came back. Each answer is
    * followed on its own, so one given before the last still comes back marked if it fails. */
   const follow = async (id: string, what: string) => {
@@ -202,13 +211,13 @@ export function Inbox() {
     if (alive.current) setFate(id, null);
   };
 
-  /** What became of questions kept from an earlier visit (the page closed before Desk confirmed them), per card. */
+  /** What became of texts kept from an earlier visit (the page closed before Desk confirmed them), per card. */
   const [notices, setNotices] = useState<Record<string, { text: string; red: boolean }>>({});
   const askedBefore = useRef(false);
   useEffect(() => {
     if (!cards || askedBefore.current) return;
     askedBefore.current = true;
-    const known = new Set([...cards, ...live.data!.later].map((c) => c.id));
+    const known = new Set(everyCard.map((c) => c.id));
     // Marks and fields kept for a card that is over are worth nothing any more (its text is: Orphan).
     for (const id of new Set([...draftIds("rows"), ...draftIds("screen")]))
       if (!known.has(id))
@@ -220,8 +229,8 @@ export function Inbox() {
       const card = byId(k.cardId);
       // bb didn't confirm this answer: the card itself asks the user whether it arrived, with the user's words.
       if (k.answer && card?.unsure) continue;
-      const it = k.answer ? "Your answer" : "Your question";
-      if (!k.answer && card?.asks.some((a) => a.text === k.text && a.at >= k.at - 60_000)) {
+      const it = k.answer ? "Your answer" : "Your message";
+      if (!k.answer && card?.asks.some((a) => a.text === k.text.trim() && a.at >= k.at - 60_000)) {
         dropAsk(k.cardId); // it is on the card: it arrived
         continue;
       }
@@ -236,7 +245,8 @@ export function Inbox() {
           // Desk took the answer before the page closed; whether bb delivered it is followed like any other.
           if (k.answer) return void follow(k.cardId, it);
           dropAsk(k.cardId);
-          tell(`Your question “${short}” reached Desk before the page closed.`, false);
+          // On an open card it stands there; without one, this is the only word of it.
+          if (!card) tell(`“${short}” reached its chat. The card is done.`, false);
           void live.reload();
         })
         .catch((e) => {
@@ -270,7 +280,7 @@ export function Inbox() {
       const nowSkipped = skipping && from ? [...skipped.filter((x) => x !== from), from] : skipped;
       if (skipping && from) setSkipped(nowSkipped);
       const rest = queue.filter((c) => c.id !== from);
-      const back = rest.find((c) => fates[c.id] === "back");
+      const back = rest.find(isBack);
       if (back) return back.id;
       const ready = rest.find((c) => c.answerReady);
       if (ready) return ready.id;
@@ -289,7 +299,7 @@ export function Inbox() {
       const oldest = nowSkipped.find((id) => rest.some((c) => c.id === id));
       return oldest ?? rest[0]?.id ?? null;
     },
-    [inbox, queue, skipped, fates],
+    [inbox, queue, skipped, fates, troublesSeen],
   );
   /** Shows a card (Next, after an answer, a pick from the list): the address follows without a new history entry. */
   const go = (id: string | null) => {
@@ -338,7 +348,7 @@ export function Inbox() {
   }, [urlCard, !!cards]);
   const next = () => {
     setMoved(null);
-    go(pickNext(currentId, !shown.current?.forLater));
+    go(pickNext(currentId, !shown.current?.forLater && !shown.current?.withAgent));
   };
 
   /** What the user typed or marked on a card right now. */
@@ -415,7 +425,18 @@ export function Inbox() {
   const sentFromPage = useRef(new Set<string>());
   const leaving = gone && !showAll && !(pageFor === currentId && sentFromPage.current.has(pageFor!));
   useLayoutEffect(() => {
-    if (leaving) go(pickNext(currentId, false));
+    if (!leaving) return;
+    // The user had written on it: its agent settled it with that, or took it back. Said in the status line, with its chat.
+    const was = shown.current;
+    if (was && was.id === currentId && was.asks.length && !fates[was.id])
+      rpc.call("card", { id: was.id, light: true }).then(
+        (r) => {
+          const c = r as CardFull;
+          if (alive.current && (c.state === "answered" || c.state === "closed")) setLast({ id: c.id, title: c.title, what: "", to: c.answerTo ?? was.asks[was.asks.length - 1]!.thread, state: c.state === "answered" ? "done" : "closed", at: Date.now() });
+        },
+        () => {}, // only the line is missing: the card stands under Answered
+      );
+    go(pickNext(currentId, false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [leaving, currentId]);
 
@@ -470,15 +491,19 @@ export function Inbox() {
     return true;
   };
 
-  // Seen: an answer ready on the card on screen is seen once it shows.
+  // Seen: a reply on the card on screen is seen once it shows, not while the app is in another tab or the phone is off.
   const seenSent = useRef(new Set<string>());
   useEffect(() => {
-    if (!current || !current.answerReady) return;
+    if (!current || !current.answerReady || !active || document.visibilityState !== "visible") return;
     const k = `${current.id}:${current.asks.length}`;
     if (seenSent.current.has(k)) return;
     seenSent.current.add(k);
     rpc.call("cardSeen", { id: current.id }).catch(() => seenSent.current.delete(k));
-  }, [current, rpc]);
+  }, [current, rpc, active]);
+  useEffect(() => {
+    const t = current?.trouble;
+    if (t && active) setTroublesSeen((x) => (x.includes(t) ? x : [...x, t]));
+  }, [current?.trouble, active]);
 
   useEffect(() => {
     if (currentId) seenIds.current.add(currentId);
@@ -491,7 +516,7 @@ export function Inbox() {
   }, [currentId]);
   // A line saying an answer arrived is cleared after a while: it isn't news any more.
   useEffect(() => {
-    if (!last || (last.state !== "sent" && last.state !== "queued" && last.state !== "closed")) return;
+    if (!last || (last.state !== "sent" && last.state !== "queued" && last.state !== "closed" && last.state !== "done")) return;
     const t = window.setTimeout(() => setLast((l) => (l === last ? null : l)), 8000);
     return () => window.clearTimeout(t);
   }, [last]);
@@ -503,9 +528,9 @@ export function Inbox() {
   if (current && inbox && frozen.current?.id !== current.id) frozen.current = { id: current.id, position: inbox.findIndex((c) => c.id === current.id) + 1, total: queue.length };
   const position = current && frozen.current?.id === current.id ? frozen.current.position : 0;
   const total = queue.length;
-  const text = !current ? "" : asking?.id === current.id ? asking.text : (draftOf(current.id)?.text ?? current.kept?.text ?? "");
+  const text = !current ? "" : (draftOf(current.id)?.text ?? current.kept?.text ?? "");
   const setText = (v: string) => {
-    if (!current || asking?.id === current.id) return;
+    if (!current) return;
     // Emptied by the user: gone, unless Desk keeps an older text with the card, which must not come back.
     if (v || current.kept?.text) writeDraft(`card:${current.id}`, { text: v, title: current.title } satisfies CardDraft);
     else dropDraft(`card:${current.id}`);
@@ -517,7 +542,7 @@ export function Inbox() {
   const [orphans, setOrphans] = useState<string[]>([]);
   useLayoutEffect(() => {
     if (!cards) return;
-    const known = new Set([...cards, ...live.data!.later].map((c) => c.id));
+    const known = new Set(everyCard.map((c) => c.id));
     setOrphans(draftIds("card").filter((id) => !known.has(id) && fates[id] !== "pending" && id !== currentId));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentId, !!cards]);
@@ -532,7 +557,7 @@ export function Inbox() {
         {!cards ? (
           <div className="p-8 text-center text-sm text-muted-foreground">{live.error ? "" : "Loading…"}</div>
         ) : !current ? (
-          <Empty later={later} onPick={go} />
+          <Empty replies={live.data?.replies ?? []} asked={asked} later={later} onPick={go} />
         ) : (
           <CardScreen
             key={current.id}
@@ -541,7 +566,8 @@ export function Inbox() {
             total={frozen.current?.id === current.id ? frozen.current.total : total}
             text={text}
             setText={setText}
-            onAsking={(q) => setAsking(q === null ? null : { id: current.id, text: q })}
+            sending={asking?.id === current.id && current.asks.length <= asking.after ? asking.text : null}
+            onAsking={(q) => setAsking(q === null ? null : { id: current.id, text: q, after: current.asks.length })}
             composerSlot={composerSlot}
             notice={errors[current.id] ? { text: errors[current.id]!, red: true } : (notices[current.id] ?? null)}
             onAnswer={(a, what) => submit(current, a, what)}
@@ -584,8 +610,13 @@ export function Inbox() {
           field takes the full width above All and Next. The field is always the same element (focus is kept), and
           All / Next keep focus in it on tap, so nothing jumps between the user's press and their release. */}
       <div className={cn("relative z-10 flex shrink-0 flex-wrap items-end gap-2 border-t bg-card px-2 py-2", (more || screenMore) && "border-t-foreground/30 shadow-[0_-10px_14px_-6px_rgba(0,0,0,0.55)]")}>
-        <button type="button" className="order-1 min-h-10 shrink-0 rounded-full border px-3 text-sm font-medium hover:bg-accent disabled:opacity-40" onMouseDown={(e) => e.preventDefault()} onClick={() => nav.openOverlay("all")} aria-label={`All cards (${total})`}>
-          ☰ {position ? `${position}/${total}` : total}
+        <button type="button" className="relative order-1 min-h-10 shrink-0 rounded-full border px-3 text-sm font-medium hover:bg-accent disabled:opacity-40" onMouseDown={(e) => e.preventDefault()} onClick={() => nav.openOverlay("all")} aria-label={`All cards (${total})${live.data?.replies.length ? ", new reply" : ""}`}>
+          ☰ {position && position <= total && !current?.withAgent ? `${position}/${total}` : total}
+          {live.data?.replies.length ? (
+            <span className="pointer-events-none absolute -top-2.5 left-1 whitespace-nowrap rounded-full bg-blue-600 px-1.5 py-px text-[10px] font-semibold leading-tight text-white" role="status">
+              new reply
+            </span>
+          ) : null}
         </button>
         {later.length ? (
           <button type="button" className="relative order-1 flex min-h-10 shrink-0 items-center gap-1 rounded-full border px-2.5 text-sm font-medium text-muted-foreground hover:bg-accent" onMouseDown={(e) => e.preventDefault()} onClick={() => nav.openOverlay("later")} aria-label={`For later (${later.length})${laterMark === "back" ? ", a card came back" : laterMark ? ", an answer is ready" : ""}`}>
@@ -598,10 +629,10 @@ export function Inbox() {
           <button
             type="button"
             className="flex min-h-10 min-w-14 items-center rounded-full border border-foreground px-3 text-sm font-semibold hover:bg-accent disabled:opacity-40"
-            disabled={!current || (!current.forLater && total <= 1)}
+            disabled={!current || (!current.forLater && !current.withAgent && total <= 1)}
             onMouseDown={(e) => e.preventDefault()}
             onClick={next}
-            title={current?.forLater ? "To the cards waiting; this one stays in For later" : "Skip this card for now; it stays in the inbox"}
+            title={current?.forLater ? "To the cards waiting; this one stays in For later" : current?.withAgent ? "To the cards waiting; this one comes back with the reply" : "Skip this card for now; it stays in the inbox"}
           >
             <ChevronRight className="mx-auto size-5" aria-label="Next" />
           </button>
@@ -620,6 +651,8 @@ export function Inbox() {
       {showAll ? (
         <AllCards
           cards={queue}
+          replies={live.data?.replies ?? []}
+          asked={asked}
           later={later}
           atLater={here.overlay === "later"}
           current={currentId}
@@ -636,7 +669,7 @@ export function Inbox() {
   );
 }
 
-type Outgoing = { id: string; title: string; what: string; to: string | null; state: "sending" | "sent" | "queued" | "back" | "unsure" | "closed"; why?: string; later?: boolean; at: number };
+type Outgoing = { id: string; title: string; what: string; to: string | null; state: "sending" | "sent" | "queued" | "back" | "unsure" | "closed" | "done"; why?: string; later?: boolean; at: number };
 
 /** What the user had typed on a card that is no longer in the inbox. */
 function Orphan({ draft, onDrop }: { draft: CardDraft; onDrop: () => void }) {
@@ -697,10 +730,11 @@ function StatusLine({ flash, last, chief, onChat, moved, onUndo, busy }: { flash
     else if (last.state === "queued") [text, tone] = [`✓ Queued: ${last.what} to ${chat(last.to)}, it answers after its current work, ${on}`, "text-emerald-700 dark:text-emerald-300"];
     else if (last.state === "back") [text, tone] = [`Not sent, ${next}: ${last.what} ${on}${last.why ? ` (${last.why})` : ""}`, "text-destructive"];
     else if (last.state === "unsure") [text, tone] = [`Not confirmed by bb, ${next}: ${last.what} ${on}`, "text-amber-700 dark:text-amber-300"];
+    else if (last.state === "done") [text, tone] = [`✓ Done: “${last.title}”`, "text-emerald-700 dark:text-emerald-300"];
     else text = `Taken back by its agent: “${last.title}”`;
   }
   // Where the answer went: the reply will be there.
-  const to = !flash && last && (last.state === "sent" || last.state === "queued") ? last.to : null;
+  const to = !flash && last && (last.state === "sent" || last.state === "queued" || last.state === "done" || last.state === "closed") ? last.to : null;
   return (
     <div className={cn("flex h-6 shrink-0 items-center gap-2 px-3 text-xs font-medium", tone)} role="status" aria-live="polite">
       <span className="min-w-0 truncate">{text}</span>
@@ -713,16 +747,107 @@ function StatusLine({ flash, last, chief, onChat, moved, onUndo, busy }: { flash
   );
 }
 
-function Empty({ later, onPick }: { later: CardView[]; onPick: (id: string) => void }) {
+function Empty({ replies, asked, later, onPick }: { replies: AnsweredView[]; asked: CardView[]; later: CardView[]; onPick: (id: string) => void }) {
   return (
     <>
       <div className="flex flex-col items-center gap-2 p-10 text-center">
         <div className={TITLE}>Nothing waiting for you</div>
         <div className="text-sm text-muted-foreground">New cards appear here as agents write them.</div>
       </div>
+      <NewReplies replies={replies} />
+      {asked.length ? <AskedList cards={asked} current={null} onPick={onPick} /> : null}
       {later.length ? <LaterList cards={later} current={null} onPick={onPick} /> : null}
       <AnsweredList />
     </>
+  );
+}
+
+/**
+ * A card that is over. One the user only tapped an answer on opens its chat; one they wrote on opens here, with the replies
+ * whole. `isNew`: the reply is news; `onSeen` once the user has all of it before their eyes (short, or opened).
+ */
+function OverRow({ c, isNew, onSeen }: { c: AnsweredView; isNew?: boolean; onSeen?: () => void }) {
+  const nav = useNav();
+  const [open, setOpen] = useState(false);
+  const line = useRef<HTMLSpanElement>(null);
+  const seen = useRef(onSeen);
+  seen.current = onSeen;
+  const chat = c.chat ?? nav.chief;
+  const here = c.said.length > 0;
+  const full = c.said.at(-1)?.reply;
+  const key = `${c.reply}${c.said.length}${full?.length}`;
+  useEffect(() => {
+    const el = line.current;
+    if (!isNew || !el) return;
+    const io = new IntersectionObserver(([e]) => {
+      if (e!.isIntersecting && document.visibilityState === "visible" && el.scrollHeight <= el.clientHeight + 1) seen.current?.();
+    }, { threshold: 1 });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [isNew, key]);
+  useEffect(() => {
+    if (open && isNew) seen.current?.();
+  }, [open, isNew, key]);
+  return (
+    <li>
+      <button type="button" disabled={!here && !chat} aria-expanded={here ? open : undefined} title={here ? undefined : "Open its chat"} className="flex min-h-14 w-full items-center gap-2 px-4 py-2 text-left hover:bg-accent disabled:hover:bg-transparent" onClick={() => (here ? setOpen(!open) : nav.openChat(chat))}>
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="line-clamp-2 text-[15px] font-medium">{c.title}</span>
+          {open ? null : (
+            <>
+              <span className="flex min-w-0 gap-1.5 text-xs text-muted-foreground">
+                <span className="truncate">You: {c.answer}</span>
+                <span className="shrink-0">· {ago(c.at)}</span>
+                {c.takenBack ? <span className="shrink-0">· taken back</span> : null}
+              </span>
+              {c.noReply ? (
+                <span ref={line} className="text-xs text-destructive">{c.takenBack ? "no reply" : "marked done, but no word after that"}</span>
+              ) : c.reply ? (
+                <span ref={line} className={isNew ? "line-clamp-3 text-sm" : "truncate text-xs text-foreground/80"}>↳ {isNew ? (full ?? c.reply) : c.reply}</span>
+              ) : null}
+            </>
+          )}
+        </span>
+        {here ? <ChevronDown className={cn("size-4 shrink-0 text-muted-foreground", open && "rotate-180")} /> : chat ? <ChevronRight className="size-4 shrink-0 text-muted-foreground" /> : null}
+      </button>
+      {open ? (
+        <div className="flex flex-col gap-2 px-4 pb-3">
+          {c.said.map((x, i) => (
+            <div key={i} className="flex flex-col gap-1.5">
+              <div className="max-w-[85%] self-end whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-foreground/10 px-3 py-1.5 text-[15px]">{x.you}</div>
+              {x.reply ? <Markdown content={x.reply} className="text-[15px] leading-relaxed" /> : i === c.said.length - 1 && c.noReply ? <div className="text-sm text-destructive">No reply</div> : null}
+            </div>
+          ))}
+          {chat ? (
+            <button type="button" className="min-h-9 self-start text-sm font-medium text-blue-600 hover:underline dark:text-blue-400" onClick={() => nav.openChat(chat)}>
+              Open chat ›
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+/** Replies that came after their card had left the inbox, until the user has seen them. Seen ones stay as long as this is open. */
+function NewReplies({ replies }: { replies: AnsweredView[] }) {
+  const rpc = useDeskRpc();
+  const shown = useRef(new Map<string, AnsweredView>());
+  for (const c of replies) shown.current.set(c.id, c);
+  const all = [...shown.current.values()].sort((a, b) => b.at - a.at);
+  if (!all.length) return null;
+  return (
+    <section aria-label="New replies" className="border-b">
+      <h3 className="flex h-11 items-center gap-1.5 px-4 text-[15px] font-semibold">
+        <MessageCircle className="size-4 text-blue-600 dark:text-blue-400" /> New replies
+      </h3>
+      <ul className="divide-y border-t">
+        {all.map((c) => (
+          // A failed "seen" only leaves it marked: it is asked again the next time.
+          <OverRow key={c.id} c={c} isNew onSeen={() => replies.some((x) => x.id === c.id) && void rpc.call("cardSeen", { id: c.id }).catch(() => {})} />
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -761,29 +886,31 @@ function AnsweredList() {
       </h3>
       {failed ? <ErrorLine className="mx-3 mb-2">Couldn't read the cards you answered: {failed}</ErrorLine> : null}
       <ul className="divide-y border-t">
-        {all.map((c) => {
-          const chat = c.chat ?? nav.chief;
-          return (
-            <li key={c.id}>
-              <button type="button" disabled={!chat} title="Open its chat" className="flex min-h-14 w-full items-center gap-2 px-4 py-2 text-left hover:bg-accent disabled:hover:bg-transparent" onClick={() => nav.openChat(chat)}>
-                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="line-clamp-2 text-[15px] font-medium">{c.title}</span>
-                  <span className="flex min-w-0 gap-1.5 text-xs text-muted-foreground">
-                    <span className="truncate">You: {c.answer}</span>
-                    <span className="shrink-0">· {ago(c.at)}</span>
-                  </span>
-                </span>
-                {chat ? <ChevronRight className="size-4 shrink-0 text-muted-foreground" /> : null}
-              </button>
-            </li>
-          );
-        })}
+        {all.map((c) => (
+          <OverRow key={c.id} c={c} />
+        ))}
       </ul>
       {newest.length >= ANSWERED_PAGE && !end ? (
         <button type="button" disabled={busy} onClick={() => void more()} className="min-h-11 px-4 text-sm font-medium text-blue-600 disabled:opacity-50 dark:text-blue-400">
           {busy ? "Reading…" : "Older"}
         </button>
       ) : null}
+    </section>
+  );
+}
+
+/** Cards waiting for their agent's reply to what the user wrote: above For later, in the sheet and on the empty inbox. */
+function AskedList({ cards, current, onPick }: { cards: CardView[]; current: string | null; onPick: (id: string) => void }) {
+  return (
+    <section aria-label="Waiting for a reply" className="border-t">
+      <h3 className="flex h-11 items-center gap-1.5 px-4 text-[15px] font-semibold">
+        <Hourglass className="size-4 text-muted-foreground" /> Waiting for a reply <span className="font-normal text-muted-foreground">{cards.length}</span>
+      </h3>
+      <ul className="divide-y border-t">
+        {cards.map((c) => (
+          <CardRow key={c.id} c={c} current={c.id === current} onPick={onPick} />
+        ))}
+      </ul>
     </section>
   );
 }
@@ -814,7 +941,7 @@ function CardRow({ c, current, skipped, onPick }: { c: CardView; current: boolea
           <span className="truncate">{c.taskTitle}</span>
           {current ? <span className="shrink-0">· you are here</span> : null}
           {c.unsure ? <span className="shrink-0 font-semibold text-amber-700 dark:text-amber-300">not confirmed</span> : c.sendError ? <span className="shrink-0 font-semibold text-destructive">not sent</span> : null}
-          {c.answerReady ? <span className="shrink-0 rounded-full bg-blue-500/15 px-2 font-semibold text-blue-700 dark:text-blue-300">answer ready</span> : c.asks.some((a) => a.status === "sent") ? <span className="shrink-0">· asked</span> : null}
+          {c.answerReady ? <span className="shrink-0 rounded-full bg-blue-500/15 px-2 font-semibold text-blue-700 dark:text-blue-300">answer ready</span> : c.trouble ? <span className="shrink-0 font-semibold text-destructive">{c.trouble.endsWith(":failed") || c.trouble.endsWith(":lost") ? "not sent" : "no reply"}</span> : c.withAgent && c.forLater ? <span className="shrink-0">· waiting for a reply</span> : null}
           {skipped ? <span className="shrink-0">· skipped</span> : null}
           {c.priority === "now" && !c.forLater ? <PrioFlag p="now" className="size-3.5" /> : null}
         </span>
@@ -826,7 +953,7 @@ function CardRow({ c, current, skipped, onPick }: { c: CardView; current: boolea
 // ------------------------------------------------------------------ one card
 type Answer = { kind: "option"; option: string } | { kind: "text"; text: string } | { kind: "dismiss"; reason?: string } | { kind: "items"; items: { label: string; answer: "yes" | "no" }[] };
 
-function CardScreen({ card, position, total, text, setText, onAsking, composerSlot, notice, onAnswer, initialRows, onRows, moving, onMove, onAnswered, onOpenPage, onMore, reload }: { card: CardView; position: number; total: number; text: string; setText: (v: string) => void; onAsking: (q: string | null) => void; composerSlot: HTMLElement | null; notice: { text: string; red: boolean } | null; onAnswer: (a: Answer, what: string) => boolean; initialRows?: Record<string, "yes" | "no">; onRows: (rows: Record<string, "yes" | "no">) => void; moving: boolean; onMove: () => void; onAnswered: (c: CardView, what: string) => void; onOpenPage: () => void; onMore: (more: boolean) => void; reload: () => Promise<void> }) {
+function CardScreen({ card, position, total, text, setText, sending, onAsking, composerSlot, notice, onAnswer, initialRows, onRows, moving, onMove, onAnswered, onOpenPage, onMore, reload }: { card: CardView; position: number; total: number; text: string; setText: (v: string) => void; sending: string | null; onAsking: (q: string | null) => void; composerSlot: HTMLElement | null; notice: { text: string; red: boolean } | null; onAnswer: (a: Answer, what: string) => boolean; initialRows?: Record<string, "yes" | "no">; onRows: (rows: Record<string, "yes" | "no">) => void; moving: boolean; onMove: () => void; onAnswered: (c: CardView, what: string) => void; onOpenPage: () => void; onMore: (more: boolean) => void; reload: () => Promise<void> }) {
   const rpc = useDeskRpc();
   const nav = useNav();
   const [busy, setBusy] = useState<string | null>(null);
@@ -852,16 +979,15 @@ function CardScreen({ card, position, total, text, setText, onAsking, composerSl
   const disabled = !!busy || card.state === "sending";
 
   /** What to say when a tap didn't go through: the truth as far as it is known. */
-  const failed = (e: unknown, what: "answer" | "question" | "choice") => {
-    const it = what === "answer" ? "Your answer" : what === "question" ? "Your question" : "That";
+  const failed = (e: unknown, what: "message" | "choice") => {
     if (e instanceof TapError) {
       setMaybeSent(e.outcome === "maybe-sent");
-      if (e.outcome === "not-sent") return setError(`${e.message} ${what === "question" ? "Your question is still in the field." : "The card stays open."}`);
-      if (e.outcome === "failed") return setError(`${it} didn't go through: ${e.message}`);
+      if (e.outcome === "not-sent") return setError(`${e.message} ${what === "message" ? "Your text is still in the field." : "The card stays open."}`);
+      if (e.outcome === "failed") return setError(`${what === "message" ? "Not sent" : "That didn't go through"}: ${e.message}`);
       return setError(e.message);
     }
     setMaybeSent(false);
-    setError(what === "question" ? `Your question didn't go out: ${errText(e)}` : errText(e));
+    setError(what === "message" ? `Not sent: ${errText(e)}` : errText(e));
   };
 
   /** The user's answer: the inbox moves on at once, and Desk records and sends it from there (onAnswer). */
@@ -872,6 +998,7 @@ function CardScreen({ card, position, total, text, setText, onAsking, composerSl
     // Not taken (a double tap's second tap, or offline before the tap): the card stays and can be answered.
     if (!onAnswer(a, a.kind === "text" ? "Your answer" : a.kind === "items" ? "Your choices" : a.kind === "dismiss" ? "Dismissed" : `“${label}”`)) inFlight.current = false;
   };
+  /** What the user typed goes to the card's chat. Once Desk has it, it stands under the card, with how it is going (Asks). */
   const ask = async () => {
     const q = text.trim();
     if (!q || inFlight.current || long) return;
@@ -879,15 +1006,15 @@ function CardScreen({ card, position, total, text, setText, onAsking, composerSl
     setBusy("ask");
     setError(null);
     setMaybeSent(false);
-    // Kept in this browser until Desk confirms it, so a question isn't lost if the page closes mid-way.
+    // Kept in this browser until Desk confirms it, so it isn't lost if the page closes mid-way.
     const requestId = keepAsk(card.id, text);
     onAsking(text);
     if (card.kept?.text) writeDraft(`card:${card.id}`, { text: "", title: card.title });
     else dropDraft(`card:${card.id}`);
     try {
-      await tapCall(rpc, (id) => rpc.call("cardAsk", { id: card.id, text: q, requestId: id }), { ms: 40_000, what: "sending the question", status: setChecking, requestId });
+      await tapCall(rpc, (id) => rpc.call("cardAsk", { id: card.id, text: q, requestId: id }), { ms: 40_000, what: "sending it", status: setChecking, requestId });
       dropAsk(card.id);
-      void reload();
+      await reload(); // on the card as Desk has it, before the page's own copy goes
     } catch (e) {
       // Not sent / failed: the text stays in the field. May have gone out: it is out of the field, so it isn't sent
       // twice, and shown with the reason (again after a reload, unless it turns up on the card).
@@ -896,11 +1023,30 @@ function CardScreen({ card, position, total, text, setText, onAsking, composerSl
         dropAsk(card.id);
         putBack(card.id, card.title, text);
       }
-      failed(e, "question");
-      if (maybe) setError(`${errText(e)} You asked: “${q}”`);
+      failed(e, "message");
+      if (maybe) setError(`${errText(e)} You wrote: “${q}”`);
       void reload();
     } finally {
       onAsking(null);
+      inFlight.current = false;
+      setBusy(null);
+    }
+  };
+
+  /** A message that didn't get through, or got no reply, once more. Desk sends it once, however often it is tapped. */
+  const again = async (a: AskView) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(a.id);
+    setError(null);
+    setMaybeSent(false);
+    try {
+      await tapCall(rpc, (requestId) => rpc.call("cardAsk", { id: card.id, text: a.text, again: a.id, requestId }), { ms: 40_000, what: "sending it again", status: setChecking });
+    } catch (e) {
+      if (e instanceof TapError) failed(e, "choice");
+      else setError(errText(e));
+    } finally {
+      await reload();
       inFlight.current = false;
       setBusy(null);
     }
@@ -938,30 +1084,30 @@ function CardScreen({ card, position, total, text, setText, onAsking, composerSl
   const decided = Object.keys(rows).length;
   const due = card.due ? dueInfo(card.due) : null;
 
+  /** What the user wrote, with what is just being sent. */
+  const written: AskView[] = sending === null ? card.asks : [...card.asks, { id: "sending", text: sending.trim(), at: Date.now(), status: "sending", stuck: null, delivery: null, answer: null, answeredAt: null, thread: null, error: null, seen: false } as AskView];
   const open = focused || !!text.trim();
   const composer = (
     <div className="flex flex-col gap-2">
+      <div className="relative">
       <textarea
         value={text}
+        onKeyDown={(e) => enterSends(e, () => void ask())}
         onChange={(e) => setText(e.target.value)}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
         rows={open ? (text.split("\n").length > 2 || text.length > 60 ? 4 : 2) : 1}
         placeholder={open ? "Answer in your own words, or ask…" : "Answer or ask…"}
         aria-label="Answer in your own words, or ask"
-        className="block min-h-10 w-full resize-none rounded-[20px] border bg-background px-3 py-[9px] text-[15px] leading-5 outline-none placeholder:text-muted-foreground focus:border-foreground/40"
+        className={cn("block min-h-10 w-full resize-none rounded-[20px] border bg-background px-3 py-[9px] text-[15px] leading-5 outline-none placeholder:text-muted-foreground focus:border-foreground/40", text.trim() && "pr-12")}
       />
-      <TooLong text={text} max={MAX_WRITTEN} />
       {text.trim() ? (
-        <div className="flex gap-2">
-          <button type="button" disabled={disabled || long} className={cn("min-h-10 flex-1 px-3", ANSWER_BTN)} onMouseDown={(e) => e.preventDefault()} onClick={ask}>
-            {busy === "ask" ? "Sending…" : "Ask (card stays)"}
-          </button>
-          <button type="button" disabled={disabled || long} className={cn("min-h-10 flex-1 px-3", ANSWER_BTN)} onMouseDown={(e) => e.preventDefault()} onClick={() => answer({ kind: "text", text: text.trim() }, "text")}>
-            {busy === "text" ? "Sending…" : "Send as answer"}
-          </button>
-        </div>
+        <button type="button" aria-label={busy === "ask" ? "Sending…" : "Send"} disabled={disabled || long} className="absolute bottom-1 right-1 flex size-9 items-center justify-center rounded-full bg-blue-600 text-white after:absolute after:-inset-1.5 after:content-[''] disabled:opacity-40" onMouseDown={(e) => e.preventDefault()} onClick={() => void ask()}>
+          <ArrowUp className="size-5" />
+        </button>
       ) : null}
+      </div>
+      <TooLong text={text} max={MAX_WRITTEN} />
     </div>
   );
 
@@ -1037,7 +1183,7 @@ function CardScreen({ card, position, total, text, setText, onAsking, composerSl
   const itemSheet = openItem && card.items.some((i) => i.label === openItem) ? (
         <ItemSheet item={card.items.find((i) => i.label === openItem)!} index={card.items.findIndex((i) => i.label === openItem)} count={card.items.length} value={rows[openItem]} disabled={disabled} onMark={mark} pageLabel={card.hasPage ? (card.pageLabel ?? "The page behind this card") : null} onOpenPage={onOpenPage} onClose={() => setOpenItem(null)} />
       ) : null;
-  /** What happened with the user's taps, and their questions with their answers. */
+  /** What happened with the user's taps, and what they wrote with the replies. */
   const told = (
     <>
       {notice ? notice.red ? <ErrorLine>{notice.text}</ErrorLine> : <div role="status" className="rounded-lg bg-muted/60 px-3 py-2 text-sm text-muted-foreground">{notice.text}</div> : null}
@@ -1060,7 +1206,7 @@ function CardScreen({ card, position, total, text, setText, onAsking, composerSl
         </ErrorLine>
       ) : null}
 
-      {card.asks.length ? <Asks asks={card.asks} /> : null}
+      {written.length ? <Asks asks={written} ready={faceReady} toLast={card.answerReady || !!card.trouble} busy={busy} disabled={disabled} onAgain={(a) => void again(a)} /> : null}
     </>
   );
 
@@ -1078,7 +1224,7 @@ function CardScreen({ card, position, total, text, setText, onAsking, composerSl
       else answer({ kind: "text", text: a.text }, "text");
       return inFlight.current ? null : "Not sent.";
     };
-    const under = !!(card.unsure || left.options.length || left.items || left.drafts.length || left.page || notice || checking || error || note || card.asks.length);
+    const under = !!(card.unsure || left.options.length || left.items || left.drafts.length || left.page || notice || checking || error || note || written.length);
     return (
       <article className="flex h-full min-h-0 flex-col">
         {composerSlot ? createPortal(composer, composerSlot) : null}
@@ -1319,46 +1465,79 @@ function Draft({ text, label, boxed }: { text: string; label: string; boxed?: bo
 }
 
 // ------------------------------------------------------------------ the small chat under a card
-function Asks({ asks }: { asks: AskView[] }) {
+/** Why there is no reply, in few words (Stuck, src/store.ts). */
+const NO_REPLY: Record<NonNullable<AskView["stuck"]>, string> = {
+  error: "No reply: its chat stopped with an error",
+  gone: "No reply: its chat was closed",
+  silent: "Its chat ended without a reply",
+  lost: "It didn't reach its chat",
+  late: "No reply yet",
+};
+
+/** `toLast`: there is news in it when the card comes up, so it is scrolled to. */
+function Asks({ asks, ready, toLast, busy, disabled, onAgain }: { asks: AskView[]; ready: boolean; toLast: boolean; busy: string | null; disabled: boolean; onAgain: (a: AskView) => void }) {
   const nav = useNav();
   const threads = useSidebarThreads();
   const running = (id: string | null) => !!id && threads.threads.some((t) => t.id === id && ["active", "starting", "stopping"].includes(t.status));
+  // What the user just sent, or the news they come back to, is on screen. A reply arriving while they look moves nothing.
+  const lastRef = useRef<HTMLDivElement>(null);
+  const lastId = asks[asks.length - 1]!.id;
+  const at = useRef(toLast ? "" : lastId);
+  useEffect(() => {
+    if (!ready || at.current === lastId) return;
+    at.current = lastId;
+    lastRef.current?.scrollIntoView({ block: "start" });
+  }, [lastId, ready]);
+  const chatBtn = (id: string | null) =>
+    id ? (
+      <button type="button" className="min-h-8 text-sm font-medium text-blue-600 hover:underline dark:text-blue-400" onClick={() => nav.openChat(id)}>
+        Open chat ›
+      </button>
+    ) : null;
   return (
-    <section className="flex flex-col gap-2 rounded-xl bg-muted/40 p-2.5" aria-label="Questions on this card">
-      {asks.map((a) => (
-        <div key={a.id} className="flex flex-col gap-1.5">
-          <div className="max-w-[85%] self-end rounded-2xl rounded-br-md bg-foreground/10 px-3 py-1.5 text-[15px]">{a.text}</div>
-          {a.status === "answered" && a.answer ? (
-            <div className="flex flex-col gap-1">
-              <Markdown content={a.answer} className="text-[15px] leading-relaxed" />
-              {a.thread ? (
-                <button type="button" className="min-h-8 self-start text-sm font-medium text-blue-600 hover:underline dark:text-blue-400" onClick={() => nav.openChat(a.thread!)}>
-                  Open the full chat ›
-                </button>
-              ) : null}
-            </div>
-          ) : a.status === "failed" ? (
-            <div className="text-sm text-destructive">Didn't go out: {a.error}</div>
-          ) : a.status === "sending" ? (
-            <div className="text-sm text-muted-foreground">Sending…</div>
-          ) : (
-            <div className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
-              <span>{running(a.thread) ? "looking it up…" : a.delivery === "queued" ? "queued: its chat is busy and answers after" : `sent ${ago(a.at)} ago, no answer yet`}</span>
-              {a.thread ? (
-                <button type="button" className="min-h-8 text-sm text-blue-600 hover:underline dark:text-blue-400" onClick={() => nav.openChat(a.thread!)}>
-                  Open the chat ›
-                </button>
-              ) : null}
-            </div>
-          )}
-        </div>
-      ))}
+    <section className="flex flex-col gap-2 rounded-xl bg-muted/40 p-2.5" aria-label="What you wrote on this card">
+      {asks.map((a, i) => {
+        // Answered together with a later message: nothing to say under this one.
+        const covered = asks.slice(i + 1).some((x) => x.status === "answered");
+        const wrong = a.status === "failed" ? `Not sent: ${a.error}` : a.status !== "answered" && a.stuck && !covered ? `${NO_REPLY[a.stuck]}${a.stuck === "late" ? ` (sent ${ago(a.at)} ago)` : a.stuck === "error" && a.error ? `: ${a.error}` : ""}` : null;
+        return (
+          <div key={a.id} ref={a.id === lastId ? lastRef : undefined} className="flex flex-col gap-1.5">
+            <div className="max-w-[85%] self-end whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-foreground/10 px-3 py-1.5 text-[15px]">{a.text}</div>
+            {a.status === "answered" ? (
+              a.answer ? (
+                <div className="flex flex-col items-start gap-1">
+                  <Markdown content={a.answer} className="text-[15px] leading-relaxed" />
+                  {a.id === lastId ? chatBtn(a.thread) : null}
+                </div>
+              ) : null
+            ) : wrong ? (
+              <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                <span className={cn("basis-full", a.stuck === "late" ? "text-amber-700 dark:text-amber-300" : "text-destructive")}>{wrong}</span>
+                {a.stuck !== "late" && a.id === lastId ? (
+                  <button type="button" disabled={disabled} className={cn("min-h-9", ANSWER_BTN)} onClick={() => onAgain(a)}>
+                    {busy === a.id ? "Sending…" : "Send again"}
+                  </button>
+                ) : null}
+                {a.stuck === "gone" ? null : chatBtn(a.thread)}
+              </div>
+            ) : a.status === "sending" ? (
+              <div className="self-end text-xs text-muted-foreground">Sending…</div>
+            ) : covered || a.id !== lastId ? null : (
+              <div role="status" className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
+                <Hourglass className="size-3.5" />
+                <span>{a.status === "unsure" ? "Checking whether it arrived…" : running(a.thread) && a.delivery !== "queued" ? "Working on it…" : a.delivery === "queued" ? "Queued: its chat is busy, the reply comes after" : "Reply on its way"}</span>
+                {chatBtn(a.thread)}
+              </div>
+            )}
+          </div>
+        );
+      })}
     </section>
   );
 }
 
 // ------------------------------------------------------------------ All
-function AllCards({ cards, later, atLater, current, skipped, onPick, onClose }: { cards: CardView[]; later: CardView[]; atLater: boolean; current: string | null; skipped: string[]; onPick: (id: string) => void; onClose: () => void }) {
+function AllCards({ cards, replies, asked, later, atLater, current, skipped, onPick, onClose }: { cards: CardView[]; replies: AnsweredView[]; asked: CardView[]; later: CardView[]; atLater: boolean; current: string | null; skipped: string[]; onPick: (id: string) => void; onClose: () => void }) {
   const laterRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (atLater) laterRef.current?.scrollIntoView({ block: "start" });
@@ -1373,6 +1552,7 @@ function AllCards({ cards, later, atLater, current, skipped, onPick, onClose }: 
         </button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
+        <NewReplies replies={replies} />
         {cards.length ? (
           <ul className="divide-y">
             {cards.map((c) => (
@@ -1382,6 +1562,7 @@ function AllCards({ cards, later, atLater, current, skipped, onPick, onClose }: 
         ) : (
           <div className="px-4 py-4 text-sm text-muted-foreground">Nothing waiting for you</div>
         )}
+        {asked.length ? <AskedList cards={asked} current={current} onPick={onPick} /> : null}
         {later.length ? (
           <div ref={laterRef}>
             <LaterList cards={later} current={current} onPick={onPick} />

@@ -16,17 +16,20 @@ A release is reviewed against this file. `npm test` checks what code can check w
 7. Agents are told what Desk is for and what they can do with it, not how each card must look. This is off until `bb desk setup`.
 8. A card shows what is needed to answer it: context, title, the deciding facts, the rest one tap away. No ids, paths or codes on it.
 9. When a button sends something to another person, the exact text is on the card. A drawn card that lacks it gets it added by Desk.
-10. The user's answers arrive in the chat as their own message, word for word, then a `[Desk]` line naming the card and task.
+10. The user's answers arrive in the chat as their own message, word for word, then a `[Desk]` line naming the card and task. With what they wrote on a card, that line says how to handle it, so an agent that knows nothing of Desk does it right.
 11. Nothing that waits for the user holds a running turn.
 
 ## Inbox
 12. One card at a time: priority, then due date, then age. "Later" cards of the task "Self-improvement" come last.
 13. The card on screen never changes or moves under the thumb. A card that is no longer waiting is never held on screen.
-14. A free text field is on every card and always on screen. "Ask" keeps the card; its reply shows under it.
+14. A free text field is on every card and always on screen, with one Send. The words go to the card's chat; the card stays, with them and the reply under it. Its agent decides whether they settle it (`bb desk card done`); Desk never guesses that.
+14a. A card that waits only for its agent is not counted, not in Next and not lost: it is listed under "Waiting for a reply", and is back in the inbox with the reply, or with the reason why none comes (not sent, chat stopped, closed, silent, half an hour without a word). It can be answered with its buttons all the time.
+14b. `card done` is refused after a tapped answer and after a newer message, and works once: nothing is carried out twice or against the user's last word.
+14c. A reply to what the user wrote is never only somewhere to be looked for: when its card is already over, ☰ says "new reply" and it stands on top there, whole, until the user has seen it. The same when the agent stopped after `card done`. The card doesn't come back into the inbox.
 15. All answer buttons look the same: the app suggests no answer.
 16. Answering is one step and can't be sent twice. A refused send opens the card again and says why. An unconfirmed one says it may have arrived.
 17. "For later" is not an answer: no message goes out, the card stays open, and nothing reminds the user of it.
-17a. From every card there is a way to its chat, one tap, drawn cards too: the chat its answers go to. It stays after the answer: "Open chat" in the status line, and the list "Answered" (under all cards, and on the empty inbox), where each card opens the chat its answer went to. Keys in an answer are hidden there.
+17a. From every card there is a way to its chat, one tap, drawn cards too: the chat its answers go to. It stays after the answer: "Open chat" in the status line, and the list "Answered" (under all cards, and on the empty inbox), where each card leads to the chat its answer went to. A card its agent settled or took back after the user wrote on it stands there too; a tap opens the whole reply. Keys in an answer are hidden there.
 18. A button to a page says what the page holds. Long text is folded, except the context and the exact text a button sends.
 
 ## Drawn cards and pages

@@ -1,10 +1,10 @@
-// What Desk does with bb: answers and questions from a card go to its responsible chat, a task started with its
+// What Desk does with bb: answers and messages from a card go to its responsible chat, a task started with its
 // chat, chats started under a task's chat inheriting it, dates becoming cards, failed job runs becoming cards,
-// archived responsible chats handing over to the chief, and answers to questions on cards read back from the chat.
+// archived responsible chats handing over to the chief, and replies to what the user wrote on cards read back from the chat.
 // bb is reached only through the small `Bb` interface below, so tests can stand in for it.
 import { apartFor, type Apart } from "./apart.js";
 import type { Pick } from "./chat-model.js";
-import { Conflict, Invalid, MAX_TITLE, NotFound, Store, type Actor, type Card, type ItemAnswer, type TaskRow, text } from "./store.js";
+import { Conflict, Invalid, MAX_TITLE, NotFound, Store, type Actor, type AskRow, type Card, type ItemAnswer, type Stuck, type TaskRow, text } from "./store.js";
 import { MAX_WRITTEN } from "./limits.js";
 
 export type ThreadInfo = {
@@ -47,6 +47,10 @@ export interface Bb {
   modes(providerId: string): Promise<string[]>;
   /** One page of a chat's timeline, newest first page without a cursor; `older` reads the page before it. */
   timeline(threadId: string, older?: TimelineCursor | null): Promise<{ rows: TimelineRow[]; older: TimelineCursor | null }>;
+  /** The texts of the messages waiting to reach a chat. */
+  queued(threadId: string): Promise<string[]>;
+  /** Why a chat stopped with an error, in the provider's words; null: it doesn't say. */
+  lastError(threadId: string): Promise<string | null>;
   automations(): Promise<Automation[]>;
   runs(projectId: string, automationId: string): Promise<AutomationRun[]>;
   changed(): void;
@@ -179,7 +183,8 @@ export class Desk {
       const task = this.store.mustTask(card.task_id);
       // The user's words first, exactly as the user gave them; Desk's context after a rule, marked [Desk], in neutral words.
       const how = a.kind === "page" ? "Sent from the page behind" : a.kind === "option" ? "Tapped on" : a.kind === "items" ? "Rows marked on" : a.kind === "dismiss" ? "Dismissed (Dismiss: the user wants it gone, nothing more asked) on" : "Answer to";
-      const msg = deskNote(answer, `${how} your card ${q(card.title)} in task ${q(task.title)}${task.state === "open" ? "" : ", which is closed"}. The card has left the inbox. (${card.id}, ${task.id})`);
+      const wrote = this.store.asks(card.id).some((x) => x.status !== "failed");
+      const msg = deskNote(answer, `${how} your card ${q(card.title)} in task ${q(task.title)}${task.state === "open" ? "" : ", which is closed"}. The card has left the inbox.${wrote ? " They had also written on it before: what you already did on those words, don't do again." : ""} (${card.id}, ${task.id})`);
       sending = true;
       const delivery = await this.bb.send(target.thread, msg);
       const done = this.store.finishAnswer(card.id, attempt, answer, kind, target.thread, delivery, "user");
@@ -248,51 +253,86 @@ export class Desk {
     }
   }
 
-  // -------------------------------------------------------------- a question on a card
-  async askOnCard(cardId: string, txt: string) {
-    const card = this.store.mustCard(cardId);
-    const ask = this.store.beginAsk(card.id, txt);
+  // -------------------------------------------------------------- what the user writes on a card
+  /**
+   * The user's words on a card. The card stays open; its agent judges from the words whether they settle it (`bb desk card
+   * done`) or want a reply, which is read back from the chat (collectAnswers). With wait: false it returns once the words
+   * are recorded; how the sending went stands with them on the card.
+   */
+  async askOnCard(cardId: string, txt: string, opts: { wait?: boolean; again?: string } = {}) {
+    const ask = this.store.beginAsk(cardId, txt, opts.again);
     this.bb.changed();
+    const run = this.deliverAsk(this.store.mustCard(cardId), ask, !!opts.again);
+    if (opts.wait !== false) return run;
+    const p = run.catch(() => undefined).finally(() => this.inFlight.delete(p));
+    this.inFlight.add(p);
+    return ask;
+  }
+  private async deliverAsk(card: Card, ask: AskRow, again: boolean): Promise<AskRow> {
+    let sending = false;
     try {
       const target = await this.targetFor(card);
       const task = this.store.mustTask(card.task_id);
-      const msg = deskNote(ask.text, `Question on your card ${q(card.title)}. (${card.id}, ${ask.id}, ${task.id})`);
-      const delivery = await this.bb.send(target.thread, msg);
+      this.store.askTo(ask.id, target.thread);
+      sending = true;
+      const delivery = await this.bb.send(target.thread, askNote(card, ask, task, again));
       this.store.askSent(ask.id, target.thread, delivery);
-      this.bb.changed();
       return this.store.ask(ask.id)!;
     } catch (e) {
       const m = e instanceof Error ? e.message : String(e);
-      const unsure = e instanceof Unsure;
-      this.store.askFailed(ask.id, unsure ? `bb didn't confirm (${m}); it may have reached the chat.` : m);
+      if (sending && e instanceof Unsure) {
+        this.store.askUnsure(ask.id, m);
+        throw new Error(`bb didn't confirm your message (${m}). Desk looks in its chat whether it arrived.`);
+      }
+      this.store.askFailed(ask.id, m);
+      throw new Error(`Couldn't send it to the chat: ${m}`);
+    } finally {
       this.bb.changed();
-      throw new Error(unsure ? `bb didn't confirm your question (${m}). It may have arrived: look in its chat before asking again.` : `Couldn't send the question to the chat: ${m}`);
     }
   }
 
   /**
-   * Answers to questions on cards come from the chat itself: the agent's reply after the question's message. The
-   * question carries its id, so the right message is found even when it was queued behind other work.
+   * Replies to what the user wrote on cards come from the chat itself: the agent's text after that message, which carries
+   * its id, so the right one is found even when it waited behind other work. Where no reply can come any more, or none has
+   * for long, the message says why and the card is the user's again; that is looked at anew each time.
    */
-  async collectAnswers(onlyThread?: string): Promise<number> {
+  async collectAnswers(onlyThread?: string, now = Date.now()): Promise<number> {
     let n = 0;
+    let moved = false;
     const pending = this.store.pendingAsks().filter((a) => a.thread_id && (!onlyThread || a.thread_id === onlyThread));
     const byThread = new Map<string, typeof pending>();
     for (const a of pending) byThread.set(a.thread_id!, [...(byThread.get(a.thread_id!) ?? []), a]);
     for (const [threadId, asks] of byThread) {
-      const t = await this.bb.thread(threadId).catch(() => null);
-      if (t && ["active", "starting", "stopping"].includes(t.status)) continue; // the reply isn't finished
-      // Read back page by page until every question is found, or the chat's start, or a page older than the
-      // oldest question (a busy chat may have pushed it out of the newest page).
+      const stuck = (a: AskRow, s: Stuck | null, why: string | null = null) => {
+        if (this.store.askStuck(a.id, s, why)) moved = true;
+      };
+      /** Nothing is wrong so far; after half an hour the user hears that there is no reply yet. */
+      const wait = (a: AskRow) => stuck(a, now - a.at > REPLY_LATE_MS ? "late" : null);
+      let t: ThreadInfo | null;
+      try {
+        t = await this.bb.thread(threadId);
+      } catch {
+        asks.forEach((a) => now - a.at > REPLY_LATE_MS && wait(a)); // bb can't be asked right now: next time
+        continue;
+      }
+      const busy = !!t && ["active", "starting", "stopping"].includes(t.status);
+      const over = !t || !!t.archivedAt || !!t.deletedAt;
+      if (busy && !over && asks.every((a) => a.status === "sent")) {
+        asks.forEach(wait); // the reply isn't finished
+        continue;
+      }
+      // Read back page by page until every message is found, or the chat's start, or a page older than the
+      // oldest message (a busy chat may have pushed it out of the newest page).
       let rows: TimelineRow[] = [];
       let complete = false;
+      let queue: string[] = [];
       try {
         let cursor: TimelineCursor | null | undefined = undefined;
         const oldest = Math.min(...asks.map((a) => a.at));
-        for (let page = 0; page < 40; page++) {
+        for (let page = 0; t && page < 40; page++) {
           const r: { rows: TimelineRow[]; older: TimelineCursor | null } = await this.bb.timeline(threadId, cursor);
           rows = [...r.rows, ...rows];
-          const found = asks.every((a) => rows.some((x) => x.role === "user" && typeof x.text === "string" && x.text.includes(a.id)));
+          const found = asks.every((a) => rows.some((x) => says(x, a.id)));
           const first = r.rows.find((x) => typeof x.createdAt === "number")?.createdAt;
           if (found || !r.older || (first !== undefined && first < oldest - 60_000)) {
             complete = true;
@@ -300,32 +340,68 @@ export class Desk {
           }
           cursor = r.older;
         }
+        if (!over && asks.some((a) => !rows.some((x) => says(x, a.id)))) queue = await this.bb.queued(threadId);
         this.store.resolve(`collect:${threadId}`);
       } catch (e) {
-        this.store.problem(`collect:${threadId}`, `Couldn't read a chat for the answer to a question on a card`, `${t?.title ?? threadId}: ${e instanceof Error ? e.message : String(e)}`);
-        continue;
+        // A deleted chat has nothing to read any more; that is no failure of reading.
+        if (!over) {
+          this.store.problem(`collect:${threadId}`, `Couldn't read a chat for the reply to what you wrote on a card`, `${t?.title ?? threadId}: ${e instanceof Error ? e.message : String(e)}`);
+          asks.forEach((a) => now - a.at > REPLY_LATE_MS && wait(a));
+          continue;
+        }
       }
+      const failed = t?.status === "error";
+      const why = failed && !over ? await this.bb.lastError(threadId).catch(() => null) : null;
       for (const a of asks) {
-        const at = rows.findIndex((r) => r.role === "user" && typeof r.text === "string" && r.text.includes(a.id));
+        const young = now - a.at < SETTLE_MS;
+        const at = rows.map((r) => says(r, a.id)).lastIndexOf(true);
         if (at < 0) {
-          if (complete) {
-            const c = this.store.card(a.card_id);
-            this.store.problem(`collect-miss:${a.id}`, `The reply to your question on “${c?.title ?? a.card_id}” can't be shown here`, `Desk couldn't find the question in ${t?.title ? `“${t.title}”` : "its chat"}; the reply, if any, is in that chat.`);
+          if (over) {
+            if (a.status === "unsure") this.store.askFailed(a.id, "Its chat was closed before it arrived."), (moved = true);
+            else stuck(a, "gone");
+          } else if (queue.some((x) => x.includes(a.id))) {
+            if (a.status === "unsure") this.store.askSent(a.id, threadId, "queued"), (moved = true);
+            if (failed) stuck(a, "error", why);
+            else wait(a);
+          } else if (complete && !young) {
+            // Neither in the chat nor waiting for it.
+            if (a.status === "unsure") this.store.askFailed(a.id, "It didn't arrive in its chat."), (moved = true);
+            else {
+              const c = this.store.card(a.card_id);
+              stuck(a, "lost");
+              this.store.problem(`collect-miss:${a.id}`, `What you wrote on “${c?.title ?? a.card_id}” isn't in its chat`, `Desk couldn't find it in ${t?.title ? `“${t.title}”` : "its chat"} or among the messages waiting for it. The card says so; you can send it again there.`);
+            }
           }
           continue;
         }
+        if (a.status === "unsure") this.store.askSent(a.id, threadId, "sent"), (moved = true); // it arrived after all
+        this.store.resolve(`collect-miss:${a.id}`); // found after all
+        if (busy && !over) {
+          wait(a);
+          continue;
+        }
+        // Several messages on one card can reach the agent together: the reply is the last one's.
+        const siblings = this.store.asks(a.card_id).filter((x) => x.id !== a.id).map((x) => x.id);
+        let from = at + 1;
+        while (rows[from]?.role === "user" && siblings.some((id) => says(rows[from]!, id))) from++;
         const after: string[] = [];
-        for (const r of rows.slice(at + 1)) {
-          if (r.role === "user") break;
+        let ended = false;
+        for (const r of rows.slice(from)) {
+          if (r.role === "user") {
+            ended = true;
+            break;
+          }
           if (r.role === "assistant" && r.text?.trim()) after.push(r.text.trim());
         }
-        this.store.resolve(`collect-miss:${a.id}`); // found after all: an earlier "can't be shown here" no longer holds
-        if (!after.length) continue;
-        this.store.askAnswered(a.id, after.join("\n\n"));
-        n++;
+        if (failed && !over && !ended) stuck(a, "error", why); // it broke off in the middle of this one
+        else if (after.length) {
+          this.store.askAnswered(a.id, from > at + 1 ? "" : after.join("\n\n"));
+          n++;
+        } else if (over) stuck(a, "gone");
+        else if (!young) stuck(a, "silent");
       }
     }
-    if (n) this.bb.changed();
+    if (n || moved) this.bb.changed();
     return n;
   }
 
@@ -654,6 +730,19 @@ export class Desk {
 
 /** A message in the user's name: their words exactly as written, then Desk's context on its own line after a rule. */
 export const deskNote = (words: string, context: string) => `${words}\n\n---\n[Desk] ${context}`;
+
+/** No reply for this long: the card is the user's again and says so. */
+export const REPLY_LATE_MS = 30 * 60_000;
+/** A message this young may not show in its chat yet. */
+const SETTLE_MS = 60_000;
+const says = (r: TimelineRow, id: string) => r.role === "user" && typeof r.text === "string" && r.text.includes(id);
+
+/** What the user wrote on a card, as its chat gets it. It says all that is needed to handle it, for an agent that knows nothing of Desk. */
+const askNote = (card: Card, ask: AskRow, task: TaskRow, again: boolean) =>
+  deskNote(
+    ask.text,
+    `Written on your card ${q(card.title)} in task ${q(task.title)}${task.state === "open" ? "" : ", which is closed"}. The card is still open; you judge from these words whether it is done. A question or a remark: just reply. Your reply to this message is shown under the card, which stays open with its buttons. The words settle the card (a decision, an answer to what it asks, or they want it gone): first run \`bb desk card done ${card.id} ${ask.id}\`, which takes it out of their inbox. If that is refused, it says why: then don't act on these words alone. If it worked, carry out what they decided and reply in a line or two. Both (they also ask something), or not sure: reply and leave the card open.${again ? " (Sent again, because no reply came the first time: what you already did on it, don't do again.)" : ""} (${card.id}, ${ask.id}, ${task.id})`,
+  );
 
 /** bb didn't say whether a message arrived (no answer in time, the connection broke): it may have. */
 export class Unsure extends Error {}

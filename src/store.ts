@@ -325,6 +325,10 @@ export const MIGRATIONS: string[] = [
   // Taken out of the user's list, with why; nothing of it is deleted, so it can come back.
   `ALTER TABLE cases ADD COLUMN out_at INTEGER`,
   `ALTER TABLE cases ADD COLUMN out_why TEXT`,
+  // Why a message the user wrote on a card has no reply although it should (see Stuck), and the message whose words
+  // settled a card (`bb desk card done`).
+  `ALTER TABLE asks ADD COLUMN stuck TEXT`,
+  `ALTER TABLE cards ADD COLUMN settled_by TEXT`,
 ];
 
 /** A plain migrator with bb.storage.migrate's semantics, for tests and tools that open the db directly. */
@@ -527,14 +531,23 @@ export type CardRow = {
   later_by: string | null;
   kept: string | null;
   job_run: string | null;
+  /** The message of the user's (ask_…) that settled it, when its agent said so. */
+  settled_by: string | null;
 };
+/**
+ * Why no reply came: its chat stopped with an error (a usage limit, say), was archived or deleted, ended without a word,
+ * never got the message, or simply takes long. Not final: it is looked at again every minute, and a reply clears it.
+ */
+export type Stuck = "error" | "gone" | "silent" | "lost" | "late";
+/** What the user wrote on a card, and the reply. unsure: bb didn't confirm it (looked up in the chat); resent: sent again as a new one. */
 export type AskRow = {
   id: string;
   card_id: string;
   text: string;
   at: number;
   thread_id: string | null;
-  status: "sending" | "sent" | "answered" | "failed";
+  status: "sending" | "unsure" | "sent" | "answered" | "failed" | "resent";
+  stuck: Stuck | null;
   delivery: string | null;
   error: string | null;
   answer: string | null;
@@ -549,6 +562,15 @@ export type ResultRow = { id: string; task_id: string; text: string; url: string
 export type Kept = { text: string; rows: Record<string, "yes" | "no"> };
 export type CardDraft = { option: string | null; text: string };
 export type Card = Omit<CardRow, "options" | "items" | "facts" | "draft"> & { options: string[]; items: CardItem[]; facts: CardItem[]; drafts: CardDraft[] };
+/**
+ * An open card (`c`) that waits only for its agent: something the user wrote on it is on its way or unanswered, nothing
+ * is wrong with that, and there is no reply they haven't seen.
+ * Outside this repo, checks that read Desk's data may hold a copy of this condition: say so when it changes.
+ */
+const WITH_AGENT = `(c.state = 'open'
+  AND EXISTS (SELECT 1 FROM asks a WHERE a.card_id = c.id AND a.status IN ('sending','unsure','sent') AND a.stuck IS NULL
+    AND NOT EXISTS (SELECT 1 FROM asks f WHERE f.card_id = c.id AND f.rowid > a.rowid AND (f.status = 'failed' OR (f.status IN ('unsure','sent') AND f.stuck IS NOT NULL))))
+  AND NOT EXISTS (SELECT 1 FROM asks r WHERE r.card_id = c.id AND r.status = 'answered' AND r.seen_at IS NULL))`;
 const toCard = ({ draft, ...r }: CardRow): Card => ({ ...r, options: JSON.parse(r.options) as string[], items: JSON.parse(r.items) as CardItem[], facts: JSON.parse(r.facts) as CardItem[], drafts: draft ? (JSON.parse(draft) as CardDraft[]) : [] });
 
 /** "label|detail" lines as given on the command line (or already split, from an import). */
@@ -1086,11 +1108,24 @@ export class Store {
     return (this.db.prepare(`SELECT * FROM cards WHERE state NOT IN ('open','sending') ORDER BY COALESCE(answered_at, created_at) DESC LIMIT ?`).all(limit) as CardRow[]).map(toCard);
   }
 
-  /** Cards the user answered, newest first, a page at a time; `before`: the last one of the page before. */
+  /** Cards that are over and have the user's words or answer, newest first, a page at a time; `before`: the last one of the page
+   *  before. One taken back is among them if the user had written on it: the reply is there. */
   answeredCards(before?: { at: number; id: string }, limit = 30): (Card & { task: TaskRow })[] {
     const rows = this.db
-      .prepare(`SELECT * FROM cards WHERE state = 'answered' AND answered_at IS NOT NULL ${before ? "AND (answered_at < ? OR (answered_at = ? AND id < ?))" : ""} ORDER BY answered_at DESC, id DESC LIMIT ?`)
+      .prepare(`SELECT * FROM (SELECT *, COALESCE(answered_at, closed_at) AS over_at FROM cards WHERE (state = 'answered' AND answered_at IS NOT NULL) OR (state = 'closed' AND closed_at IS NOT NULL AND EXISTS (SELECT 1 FROM asks a WHERE a.card_id = cards.id AND a.status <> 'failed'))) ${before ? "WHERE (over_at < ? OR (over_at = ? AND id < ?))" : ""} ORDER BY over_at DESC, id DESC LIMIT ?`)
       .all(...(before ? [before.at, before.at, before.id] : []), limit) as CardRow[];
+    return rows.map(toCard).map((c) => ({ ...c, task: this.task(c.task_id)! }));
+  }
+
+  /**
+   * Cards that are over with something from their agent the user hasn't seen: a reply, or that it stopped after saying the
+   * card is done, so what they decided may not have been carried out. Newest first. The card itself stays out of the inbox.
+   */
+  newReplies(): (Card & { task: TaskRow })[] {
+    const rows = this.db
+      .prepare(`SELECT c.*, MAX(COALESCE(a.answered_at, a.at)) AS news_at FROM cards c JOIN asks a ON a.card_id = c.id WHERE c.state IN ('answered','closed') AND a.seen_at IS NULL
+        AND ((a.status = 'answered' AND a.answer <> '') OR (a.id = c.settled_by AND a.status = 'sent' AND a.stuck IN ('error','gone'))) GROUP BY c.id ORDER BY news_at DESC`)
+      .all() as CardRow[];
     return rows.map(toCard).map((c) => ({ ...c, task: this.task(c.task_id)! }));
   }
 
@@ -1229,6 +1264,7 @@ export class Store {
     const n = text(note, "The note", 500);
     this.db.prepare(`UPDATE cards SET state = 'closed', closed_note = ?, closed_at = ? WHERE id = ? AND state = 'open'`).run(n, this.now(), c.id);
     this.log("card", `Card taken back: “${c.title}”${n ? ` (${n})` : ""}`, by, { task: c.task_id, card: c.id });
+    this.resolve(`ask:${c.id}`);
     return this.card(c.id)!;
   }
 
@@ -1276,6 +1312,7 @@ export class Store {
     if (!r.changes) return null;
     this.log("answer", `Answered “${c.title}”: ${answer.slice(0, 300)}${to ? ` (to ${to}${delivery === "queued" ? ", queued" : delivery === "unknown" ? ", you said it arrived" : ""})` : ""}`, by, { task: c.task_id, card: c.id });
     this.resolve(`answer:${c.id}`);
+    this.resolve(`ask:${c.id}`);
     return this.card(c.id)!;
   }
   /** Step 2, failed for sure (bb said no): the card is open again, with the reason shown on it. */
@@ -1328,15 +1365,24 @@ export class Store {
     const rows = (this.db.prepare(`SELECT * FROM cards WHERE later_at IS NOT NULL AND (state = 'open' OR (state = 'sending' AND unsure_at IS NOT NULL)) ORDER BY later_at DESC, id`).all() as CardRow[]).map(toCard);
     return rows.map((c) => ({ ...c, task: this.task(c.task_id)! }));
   }
-  /** How many of a task's open cards wait in the inbox (those in For later don't). */
+  /** How many of a task's open cards wait for the user in the inbox (those in For later don't, nor those waiting for a reply). */
   waitingOf(taskId: string): number {
-    return this.cardsOf(taskId).filter((c) => c.later_at === null).length;
+    return this.cardsOf(taskId).filter((c) => c.later_at === null && !this.withAgent(c.id)).length;
+  }
+  /** Does this open card wait only for its agent's reply to what the user wrote on it? */
+  withAgent(cardId: string): boolean {
+    return !!this.db.prepare(`SELECT 1 FROM cards c WHERE c.id = ? AND ${WITH_AGENT}`).get(cardId);
+  }
+  /** Cards that wait only for a reply, last written first: not counted, not in Next, back in the inbox with the reply. */
+  asked(): (Card & { task: TaskRow })[] {
+    const rows = (this.db.prepare(`SELECT c.* FROM cards c WHERE c.later_at IS NULL AND ${WITH_AGENT} ORDER BY (SELECT MAX(at) FROM asks WHERE card_id = c.id) DESC, c.id`).all() as CardRow[]).map(toCard);
+    return rows.map((c) => ({ ...c, task: this.task(c.task_id)! }));
   }
 
-  /** The open cards waiting in the inbox (not those in For later), in the user's order: priority (now, soon, later), then due date (none last), then oldest first. */
+  /** The open cards waiting for the user in the inbox (not those in For later or waiting for a reply), in the user's order: priority (now, soon, later), then due date (none last), then oldest first. */
   inbox(): (Card & { task: TaskRow })[] {
     // A card being sent is out of the inbox; it comes back if the send fails (open) or bb doesn't confirm (unsure).
-    const rows = (this.db.prepare(`SELECT * FROM cards WHERE later_at IS NULL AND (state = 'open' OR (state = 'sending' AND unsure_at IS NOT NULL))`).all() as CardRow[]).map(toCard);
+    const rows = (this.db.prepare(`SELECT c.* FROM cards c WHERE c.later_at IS NULL AND (c.state = 'open' OR (c.state = 'sending' AND c.unsure_at IS NOT NULL)) AND NOT ${WITH_AGENT}`).all() as CardRow[]).map(toCard);
     const withTask = rows.map((c) => ({ ...c, task: this.task(c.task_id)! }));
     // Self-improvement comes after everything else, unless the card or its
     // task was given a higher priority than later.
@@ -1355,60 +1401,140 @@ export class Store {
     });
   }
 
-  // -------------------------------------------------------------- questions on a card
+  // -------------------------------------------------------------- what the user writes on a card, and the replies
   asks(cardId: string): AskRow[] {
-    return this.db.prepare(`SELECT * FROM asks WHERE card_id = ? ORDER BY at`).all(cardId) as AskRow[];
+    return this.db.prepare(`SELECT * FROM asks WHERE card_id = ? ORDER BY rowid`).all(cardId) as AskRow[];
   }
   ask(id: string): AskRow | undefined {
     return this.db.prepare(`SELECT * FROM asks WHERE id = ?`).get(id) as AskRow | undefined;
   }
+  /** Messages whose reply is still looked for. On a card that is over, for two days. */
   pendingAsks(): AskRow[] {
-    return this.db.prepare(`SELECT * FROM asks WHERE status = 'sent' ORDER BY at`).all() as AskRow[];
+    return this.db.prepare(`SELECT a.* FROM asks a JOIN cards c ON c.id = a.card_id WHERE a.status IN ('sent','unsure') AND (c.state IN ('open','sending') OR a.at > ?) ORDER BY a.at`).all(this.now() - 2 * 86_400_000) as AskRow[];
   }
-  /** Answers the user hasn't looked at yet, on cards still open. */
+  /** Replies the user hasn't looked at yet, on cards still open. */
   unseenAnswers(): AskRow[] {
     return this.db.prepare(`SELECT a.* FROM asks a JOIN cards c ON c.id = a.card_id WHERE a.status = 'answered' AND a.seen_at IS NULL AND c.state IN ('open','sending') ORDER BY a.answered_at`).all() as AskRow[];
   }
-  beginAsk(cardId: string, txt: string): AskRow {
-    const c = this.mustCard(cardId);
-    if (c.state === "answered" || c.state === "closed") throw new Conflict(c.state === "answered" ? "This card was already answered." : "This card was taken back.");
-    const s = text(txt, "The question", MAX_WRITTEN);
-    if (!s) throw new Invalid("The question is empty.");
-    const busy = this.db.prepare(`SELECT 1 FROM asks WHERE card_id = ? AND status = 'sending'`).get(c.id);
-    if (busy) throw new Conflict("A question on this card is being sent right now.");
-    const row: AskRow = { id: newId("ask"), card_id: c.id, text: s, at: this.now(), thread_id: null, status: "sending", delivery: null, error: null, answer: null, answered_at: null, seen_at: null };
-    this.db.prepare(`INSERT INTO asks (id, card_id, text, at, status, sending_at) VALUES (?, ?, ?, ?, 'sending', ?)`).run(row.id, row.card_id, row.text, row.at, row.at);
-    return row;
+  /** `again`: the message this one repeats (it didn't get through); the old one is no longer shown or waited for. */
+  beginAsk(cardId: string, txt: string, again?: string): AskRow {
+    return this.db.transaction(() => {
+      const c = this.mustCard(cardId);
+      if (c.state !== "open") throw new Conflict(c.state === "answered" ? `This card was already answered (“${(c.answer ?? "").slice(0, 120)}”).` : c.state === "closed" ? `This card was taken back${c.closed_note ? `: ${c.closed_note}` : ""}.` : "This card is being answered right now.");
+      const s = text(txt, "The message", MAX_WRITTEN);
+      if (!s) throw new Invalid("The message is empty.");
+      if (this.db.prepare(`SELECT 1 FROM asks WHERE card_id = ? AND status = 'sending'`).get(c.id)) throw new Conflict("Another message on this card is being sent right now.");
+      if (again) {
+        const r = this.db.prepare(`UPDATE asks SET status = 'resent' WHERE id = ? AND card_id = ? AND (status = 'failed' OR (status = 'sent' AND stuck IS NOT NULL))`).run(again, c.id);
+        if (!r.changes) throw new Conflict("That message got through after all, so it isn't sent again.");
+      }
+      const id = newId("ask");
+      this.db.prepare(`INSERT INTO asks (id, card_id, text, at, status, sending_at) VALUES (?, ?, ?, ?, 'sending', ?)`).run(id, c.id, s, this.now(), this.now());
+      return this.ask(id)!;
+    })();
+  }
+  /** The chat it is being sent to, before it is sent: so one cut off can be looked up there. */
+  askTo(id: string, threadId: string) {
+    this.db.prepare(`UPDATE asks SET thread_id = ? WHERE id = ?`).run(threadId, id);
   }
   askSent(id: string, threadId: string, delivery: string) {
+    const r = this.db.prepare(`UPDATE asks SET status = 'sent', thread_id = ?, delivery = ?, error = NULL WHERE id = ? AND status IN ('sending','unsure')`).run(threadId, delivery, id);
+    if (!r.changes) return;
     const a = this.ask(id)!;
     const c = this.card(a.card_id)!;
-    this.db.prepare(`UPDATE asks SET status = 'sent', thread_id = ?, delivery = ? WHERE id = ?`).run(threadId, delivery, id);
-    this.log("ask", `Asked on “${c.title}”: ${a.text.slice(0, 300)} (to ${threadId}${delivery === "queued" ? ", queued" : ""})`, "user", { task: c.task_id, card: c.id });
+    this.log("ask", `Written on “${c.title}”: ${a.text.slice(0, 300)} (to ${threadId}${delivery === "queued" ? ", queued" : ""})`, "user", { task: c.task_id, card: c.id });
     this.resolve(`ask:${c.id}`);
   }
+  /** bb didn't confirm it: it is looked up in the chat (Desk.collectAnswers), so nobody has to guess or send it twice. */
+  askUnsure(id: string, error: string) {
+    this.db.prepare(`UPDATE asks SET status = 'unsure', error = ? WHERE id = ? AND status = 'sending'`).run(error.slice(0, 2000), id);
+  }
   askFailed(id: string, error: string) {
+    if (!this.db.prepare(`UPDATE asks SET status = 'failed', error = ? WHERE id = ? AND status IN ('sending','unsure')`).run(error.slice(0, 2000), id).changes) return;
     const a = this.ask(id)!;
     const c = this.card(a.card_id);
-    this.db.prepare(`UPDATE asks SET status = 'failed', error = ? WHERE id = ? AND status = 'sending'`).run(error.slice(0, 2000), id);
-    this.log("error", `Question on “${c?.title ?? a.card_id}” didn't go out: ${error.slice(0, 300)}`, "desk", { task: c?.task_id, card: a.card_id });
-    this.problem(`ask:${a.card_id}`, `Your question on “${c?.title ?? a.card_id}” may not have reached its chat`, error);
+    this.log("error", `What you wrote on “${c?.title ?? a.card_id}” didn't go out: ${error.slice(0, 300)}`, "desk", { task: c?.task_id, card: a.card_id });
+    this.problem(`ask:${a.card_id}`, `What you wrote on “${c?.title ?? a.card_id}” didn't reach its chat`, error);
   }
-  /** Questions whose send never finished (Desk or bb restarted, bb hung): failed, saying they may have arrived. */
+  /** Sends that never finished (Desk or bb restarted, bb hung): looked up in the chat; one that never got that far wasn't sent. */
   recoverAsks(olderThanMs: number): string[] {
-    const ids = (this.db.prepare(`SELECT id FROM asks WHERE status = 'sending' AND COALESCE(sending_at, at) < ?`).all(this.now() - olderThanMs) as { id: string }[]).map((r) => r.id);
-    for (const id of ids) this.askFailed(id, `Sending didn't finish within ${Math.round(olderThanMs / 60_000)} minutes (Desk or bb restarted, or bb didn't answer). It may have reached the chat; ask again if no reply shows.`);
-    return ids;
+    const rows = this.db.prepare(`SELECT id, thread_id FROM asks WHERE status = 'sending' AND COALESCE(sending_at, at) < ?`).all(this.now() - olderThanMs) as { id: string; thread_id: string | null }[];
+    for (const r of rows) {
+      if (r.thread_id) this.askUnsure(r.id, "Sending it didn't finish (Desk or bb restarted, or bb didn't answer).");
+      else this.askFailed(r.id, "Desk was interrupted before it was sent.");
+    }
+    return rows.map((r) => r.id);
   }
+  /** Why there is no reply, or null: all is well. True when that changed. */
+  askStuck(id: string, stuck: Stuck | null, error: string | null = null): boolean {
+    return !!this.db.prepare(`UPDATE asks SET stuck = ?, error = ? WHERE id = ? AND status IN ('sent','unsure') AND (stuck IS NOT ? OR error IS NOT ?)`).run(stuck, error, id, stuck, error).changes;
+  }
+  /** The reply. "": it was answered together with the next message, whose reply it is. */
   askAnswered(id: string, answer: string) {
     const a = this.ask(id);
     if (!a || a.status !== "sent") return;
-    this.db.prepare(`UPDATE asks SET status = 'answered', answer = ?, answered_at = ? WHERE id = ?`).run(answer.slice(0, 40_000), this.now(), id);
+    this.db.prepare(`UPDATE asks SET status = 'answered', answer = ?, answered_at = ?, stuck = NULL, error = NULL, seen_at = ? WHERE id = ?`).run(answer.slice(0, 40_000), this.now(), answer ? null : this.now(), id);
     const c = this.card(a.card_id);
-    this.log("ask", `Answer on “${c?.title ?? a.card_id}”: ${answer.slice(0, 300)}`, a.thread_id, { task: c?.task_id, card: a.card_id });
+    if (answer) this.log("ask", `Reply on “${c?.title ?? a.card_id}”: ${answer.slice(0, 300)}`, a.thread_id, { task: c?.task_id, card: a.card_id });
+  }
+  /** What the user wrote on a card, as an agent names it; without a name the only one. */
+  private askOn(card: Card, id: string | undefined): AskRow {
+    const all = this.asks(card.id).filter((a) => a.status !== "resent");
+    if (!all.length) throw new Invalid(`The user hasn't written anything on card ${card.id}. To take a card back: bb desk card close ${card.id}`);
+    if (!id && all.length > 1) throw new Invalid(`The user wrote more than once on this card; say which message (its id is at the end of it): ${all.map((a) => `${a.id} “${a.text.replace(/\s+/g, " ").slice(0, 60)}”`).join(", ")}`);
+    const a = id ? this.asks(card.id).find((x) => x.id === id.trim()) : all[0];
+    if (!a) throw new NotFound(`${id} isn't a message on card ${card.id}. There: ${all.map((x) => x.id).join(", ")}`);
+    return a;
+  }
+  /**
+   * An agent adds a reply after its turn on the message ended (what a helper found out, say). It shows under the card
+   * like the first one, and the card waits for the user again.
+   */
+  addReply(cardId: string, askId: string | undefined, txt: string, by: Actor): Card {
+    const c = this.mustCard(cardId);
+    const a = this.askOn(c, askId);
+    const s = text(txt, "The reply", 40_000);
+    if (!s) throw new Invalid("The reply is empty (--text).");
+    if (a.status === "sending" || a.status === "failed" || a.status === "resent") throw new Conflict("That message didn't get through, so there is nothing to reply to.");
+    if (a.status !== "answered" && !a.stuck && a.thread_id === by) throw new Conflict("Not needed yet: what you write in this turn is shown under the card by itself. This command is for a reply that comes later.");
+    this.db.prepare(`UPDATE asks SET status = 'answered', answer = ?, answered_at = ?, stuck = NULL, error = NULL, seen_at = NULL WHERE id = ?`).run([a.answer, s].filter(Boolean).join("\n\n").slice(-40_000), this.now(), a.id);
+    this.log("ask", `Reply on “${c.title}”: ${s.slice(0, 300)}`, by, { task: c.task_id, card: c.id });
+    return this.card(c.id)!;
+  }
+  /**
+   * The user's words settle the card: its agent says so. The card leaves the inbox and counts as answered with those words.
+   * Refused when the user answered otherwise or wrote again meanwhile, so an agent that runs this first carries nothing
+   * out twice, and nothing the user no longer wants.
+   */
+  settle(cardId: string, askId: string | undefined, by: Actor): { card: Card; already: boolean } {
+    return this.db.transaction(() => {
+      const c = this.mustCard(cardId);
+      const said = `“${(c.answer ?? c.pending_answer ?? "").slice(0, 200)}”`;
+      if (c.state === "closed") throw new Conflict(`This card was already taken back${c.closed_note ? ` (${c.closed_note})` : ""}. The user's words still stand; your reply is kept with it.`);
+      const a = this.askOn(c, askId);
+      if (c.state === "answered" && c.settled_by === a.id) return { card: c, already: true };
+      if (c.state !== "open") throw new Conflict(`The user has answered this card meanwhile: ${said}. That comes to its chat as a message of its own: go by it, and carry nothing out twice.`);
+      const all = this.asks(c.id);
+      const newer = all.slice(all.findIndex((x) => x.id === a.id) + 1).find((x) => x.status !== "answered" && x.status !== "resent");
+      if (newer) throw new Conflict(`The user has written again on this card: “${newer.text.slice(0, 500)}” (${newer.id}${newer.status === "failed" ? ", which hasn't reached a chat yet" : ", on its way to its chat as a message of its own"}). The card stays open; judge it with that message. Don't carry out what it changes.`);
+      // The words that led here: this message, and those right before it that got no reply of their own.
+      const words: string[] = [];
+      for (let i = all.findIndex((x) => x.id === a.id); i >= 0; i--) {
+        const x = all[i]!;
+        if (x.id !== a.id && (x.status === "failed" || x.status === "resent")) continue;
+        if (x.id !== a.id && x.status === "answered" && x.answer) break;
+        words.unshift(x.text);
+      }
+      const answer = words.join("\n\n");
+      this.db.prepare(`UPDATE cards SET state = 'answered', answer = ?, answer_kind = 'text', answered_at = ?, answer_to = ?, answer_delivery = ?, settled_by = ?, send_error = NULL WHERE id = ?`).run(answer, this.now(), a.thread_id, a.delivery, a.id, c.id);
+      this.log("answer", `Done with what you wrote on “${c.title}”: ${answer.slice(0, 300)}`, by, { task: c.task_id, card: c.id });
+      this.resolve(`ask:${c.id}`);
+      this.resolve(`answer:${c.id}`);
+      return { card: this.card(c.id)!, already: false };
+    })();
   }
   markSeen(cardId: string) {
-    this.db.prepare(`UPDATE asks SET seen_at = ? WHERE card_id = ? AND status = 'answered' AND seen_at IS NULL`).run(this.now(), cardId);
+    this.db.prepare(`UPDATE asks SET seen_at = ? WHERE card_id = ? AND (status = 'answered' OR stuck IS NOT NULL) AND seen_at IS NULL`).run(this.now(), cardId);
   }
 
   // -------------------------------------------------------------- the card's page
@@ -1457,7 +1583,7 @@ export class Store {
   counts() {
     const one = (sql: string) => (this.db.prepare(sql).get() as { n: number }).n;
     return {
-      cards: one(`SELECT COUNT(*) AS n FROM cards WHERE later_at IS NULL AND (state = 'open' OR (state = 'sending' AND unsure_at IS NOT NULL))`),
+      cards: one(`SELECT COUNT(*) AS n FROM cards c WHERE c.later_at IS NULL AND (c.state = 'open' OR (c.state = 'sending' AND c.unsure_at IS NOT NULL)) AND NOT ${WITH_AGENT}`),
       later: one(`SELECT COUNT(*) AS n FROM cards WHERE later_at IS NOT NULL AND (state = 'open' OR (state = 'sending' AND unsure_at IS NOT NULL))`),
       tasks: one(`SELECT COUNT(*) AS n FROM tasks WHERE state = 'open'`),
       problems: one(`SELECT COUNT(*) AS n FROM problems WHERE resolved_at IS NULL`),

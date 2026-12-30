@@ -17,7 +17,7 @@ Desk keeps the work apart from the chats:
 
 - A **chat** is only where an agent works.
 - A **task** is what is being worked on. It says who has it (you or an agent), how urgent it is and where it stands, for days or months, whatever happens to the chat.
-- A **card** is how a task reaches you: a find, a question, a draft, a result. You answer it in one step, the answer goes to the agent that asked, and the card is gone. The task stays.
+- A **card** is how a task reaches you: a find, a question, a draft, a result. You answer it in one step, the answer goes to the agent that asked, and the card is gone. Or you write on it in your own words: the agent replies under the card, or takes it away when your words settled it. The task stays.
 
 Agents make the tasks and cards themselves, and you can add tasks too. For example, you ask for a used tent, up to €100. It searches while you do something else. Then a card is in your inbox: one tent, its price against your limit, and the exact message that would go to the seller. You tap *Send it*, and the agent carries on.
 

@@ -19,7 +19,7 @@ export const rpcContract = defineRpcContract({
   overview: { input: z.null(), output: z.any() },
   /** Every open card in the user's order, with its task and the questions asked on it (no page HTML). */
   inbox: { input: z.null(), output: z.any() },
-  /** The same with the user's "For later" list beside it, read in one go so a card is never in both or neither. */
+  /** The same with the cards waiting for a reply and the "For later" list beside it, read in one go so a card is in exactly one. */
   inboxAll: { input: z.null(), output: z.any() },
   /** Cards the user answered, newest first (a page; `before` reads on), each with its chat. */
   cardsAnswered: { input: z.object({ before: z.object({ at: z.number(), id: cardId }).strict().optional() }).strict(), output: z.any() },
@@ -39,7 +39,7 @@ export const rpcContract = defineRpcContract({
   hostFile: { input: z.object({ path: z.string().min(1).max(2000) }).strict(), output: z.any() },
   /** After bb didn't confirm an answer: the user says whether it arrived (yes → answered; no → open for a new answer). */
   cardUnsure: { input: z.object({ id: cardId, arrived: z.boolean(), requestId: requestId.optional() }).strict(), output: z.any() },
-  /** The user's answer, in one step: a button, their own words, the rows of a group card. */
+  /** The user's answer, in one step: a button, a form drawn on the card, the rows of a group card. What they type in the field: cardAsk. */
   cardAnswer: {
     input: z
       .object({
@@ -56,8 +56,8 @@ export const rpcContract = defineRpcContract({
       .strict(),
     output: z.any(),
   },
-  /** A question on a card: goes to its responsible chat; the reply shows under the card. */
-  cardAsk: { input: z.object({ id: cardId, text: z.string().min(1).max(DOOR), requestId: requestId.optional() }).strict(), output: z.any() },
+  /** The user's words on a card: to its responsible chat, which judges whether the card is done; the reply shows under it. `again`: the message this repeats. */
+  cardAsk: { input: z.object({ id: cardId, text: z.string().min(1).max(DOOR), again: z.string().regex(/^ask_[A-Za-z0-9]+$/).optional(), requestId: requestId.optional() }).strict(), output: z.any() },
   /** The user has seen the answers on this card (the "answer ready" marker goes). */
   /**
    * What became of a tap that carried this request id, after the page lost the reply:

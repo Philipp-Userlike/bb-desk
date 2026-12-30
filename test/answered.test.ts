@@ -21,7 +21,7 @@ it("lists answered cards newest first, page by page, each with the chat its answ
   s.createCard({ task: t.id, title: "open" }, "thr_card");
   s.closeCard(s.createCard({ task: t.id, title: "taken back" }, "thr_card").id, null, "thr_card");
 
-  const all = s.answeredCards().map(answeredView);
+  const all = s.answeredCards().map((c) => answeredView(c));
   expect(all[0]!.id).toBe(c);
   expect(new Set(all.map((x) => x.id))).toEqual(new Set([a, b, c]));
   expect(all.find((x) => x.id === a)).toMatchObject({ answer: "Why is it cheap?", chat: "thr_other" });

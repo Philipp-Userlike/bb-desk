@@ -4,8 +4,9 @@ import type { AskRow, Card, EventRow, ProblemRow, ResultRow, Kept, Store, TaskRo
 import { composeNotes } from "./store.js";
 import type { KFile, KTree } from "./knowledge.js";
 import { mask } from "./instructions.js";
+import { untag } from "./untag.js";
 
-export type AskView = { id: string; text: string; at: number; status: AskRow["status"]; delivery: string | null; answer: string | null; answeredAt: number | null; error: string | null; thread: string | null; seen: boolean };
+export type AskView = { id: string; text: string; at: number; status: AskRow["status"]; stuck: AskRow["stuck"]; delivery: string | null; answer: string | null; answeredAt: number | null; error: string | null; thread: string | null; seen: boolean };
 export type CardView = {
   id: string;
   taskId: string;
@@ -54,14 +55,18 @@ export type CardView = {
   /** What the user had typed or marked on it before. */
   kept: Kept | null;
   asks: AskView[];
-  /** An answer to a question on it arrived and the user hasn't seen it. */
+  /** A reply to what the user wrote on it arrived and they haven't seen it. */
   answerReady: boolean;
+  /** It waits only for its agent's reply: not counted, not in Next. */
+  withAgent: boolean;
+  /** What the user wrote last didn't get through, or no reply comes: the message it is about and what is wrong. */
+  trouble: string | null;
 };
 export type CardFull = CardView & { page: string | null; pageSent: { text: string; at: number; delivery?: string }[]; pageSaved: unknown };
-/** What the Inbox shows: the cards waiting, in the user's order, and their "For later" list. */
-export type InboxView = { waiting: CardView[]; later: CardView[] };
+/** What the Inbox shows: the cards waiting, in the user's order, those waiting for a reply, and their "For later" list. */
+export type InboxView = { waiting: CardView[]; /** Waiting for a reply. */ asked: CardView[]; /** Cards that are over, with a reply the user hasn't seen. */ replies: AnsweredView[]; later: CardView[] };
 /** A card the user answered, as one line: what they said, and the chat it went to (null: the chief). */
-export type AnsweredView = { id: string; title: string; answer: string; at: number; chat: string | null };
+export type AnsweredView = { id: string; title: string; answer: string; /** The agent's reply to words the user wrote on it, cut to a line. */ reply: string | null; /** No reply comes to them. */ noReply: boolean; /** What was written on it and the replies, whole. */ said: { you: string; reply: string | null }[]; /** Taken back by its agent after the user had written on it. */ takenBack: boolean; at: number; chat: string | null };
 export type TaskSummary = {
   id: string;
   title: string;
@@ -130,7 +135,7 @@ export type JobsView = { jobs: JobView[]; error: string | null; readAt: number }
 export type ChatLinks = { links: { threadId: string; taskId: string; taskTitle: string; responsible: boolean; openCards: number; waiting: string | null; state: TaskRow["state"] }[]; chief: string };
 export type { KFile, KTree };
 
-export const askView = (a: AskRow): AskView => ({ id: a.id, text: a.text, at: a.at, status: a.status, delivery: a.delivery, answer: a.answer, answeredAt: a.answered_at, error: a.error, thread: a.thread_id, seen: !!a.seen_at });
+export const askView = (a: AskRow): AskView => ({ id: a.id, text: a.text, at: a.at, status: a.status, stuck: a.stuck, delivery: a.delivery, answer: a.answer, answeredAt: a.answered_at, error: a.error, thread: a.thread_id, seen: !!a.seen_at });
 
 const ENT: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', nbsp: " ", ndash: "–", mdash: "—", hellip: "…", euro: "€" };
 /** A page's own name (its <title>, else its first heading), when it says more than the card's title does. */
@@ -150,7 +155,8 @@ export function pageName(html: string, cardTitle: string): string | null {
 
 export function cardView(store: Store, c: Card, task?: TaskRow): CardView {
   const t = task ?? store.mustTask(c.task_id);
-  const asks = store.asks(c.id).map(askView);
+  const asks = store.asks(c.id).filter((a) => a.status !== "resent").map(askView);
+  const last = asks[asks.length - 1];
   return {
     id: c.id,
     taskId: t.id,
@@ -187,13 +193,21 @@ export function cardView(store: Store, c: Card, task?: TaskRow): CardView {
     kept: c.kept ? (JSON.parse(c.kept) as Kept) : null,
     asks,
     answerReady: asks.some((a) => a.status === "answered" && !a.seen),
+    withAgent: c.state === "open" && store.withAgent(c.id),
+    trouble: c.state === "open" && last && (last.status === "failed" || (last.status !== "answered" && last.stuck)) ? `${last.id}:${last.stuck ?? last.status}` : null,
   };
 }
 
-export function answeredView(c: Card & { task: TaskRow }): AnsweredView {
+export function answeredView(c: Card & { task: TaskRow }, asks: AskRow[] = []): AnsweredView {
   // Keys the user pasted as an answer are hidden before the text is cut, so half of one never shows.
-  const said = mask(c.answer ?? "").replace(/\s+/g, " ").trim();
-  return { id: c.id, title: c.title, answer: said.length > 160 ? `${said.slice(0, 159)}…` : said, at: c.answered_at!, chat: c.answer_to ?? c.responsible ?? c.task.responsible };
+  const line = (t: string) => {
+    const x = mask(t).replace(/\s+/g, " ").trim();
+    return x.length > 160 ? `${x.slice(0, 159)}…` : x;
+  };
+  const wrote = asks.filter((a) => a.status !== "resent" && a.status !== "failed");
+  const last = wrote[wrote.length - 1];
+  const reply = [...wrote].reverse().find((a) => a.answer)?.answer;
+  return { id: c.id, title: c.title, answer: line(c.answer ?? last?.text ?? ""), reply: reply ? line(untag(reply)) : null, noReply: !!last?.stuck, said: wrote.map((a) => ({ you: mask(a.text), reply: a.answer ? mask(untag(a.answer)) : null })), takenBack: c.state === "closed", at: (c.answered_at ?? c.closed_at)!, chat: c.answer_to ?? last?.thread_id ?? c.responsible ?? c.task.responsible };
 }
 
 /** `light`: how the card stands, without its page's HTML (asked for again and again while an answer is on its way). */
