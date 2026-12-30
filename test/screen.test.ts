@@ -8,7 +8,7 @@ import { expect, it } from "vitest";
 import { hostFile, linkPath, refusal, setBbDir } from "../src/files";
 import { imageSize, takeImages } from "../src/images";
 import { Improve } from "../src/improve";
-import { parsePart, withParts } from "../src/parts";
+import { drawsOwnDiff, parsePart, readParts, withParts } from "../src/parts";
 import { serverFile } from "../ui/filelink";
 import { leftForDesk, unknownAnswers } from "../src/screen";
 import { Store } from "../src/store";
@@ -63,6 +63,16 @@ it("writes only the parts a card uses into it", () => {
   expect(r.used).toEqual(["diff"]);
   expect(r.html).toMatch(/<head><style data-parts="diff">/);
   expect(withParts('<div class="k-different">', p).used).toEqual([]);
+});
+it("knows a diff drawn by hand from one that uses the part", () => {
+  expect(drawsOwnDiff("<style>.a{background:var(--diff-added,#16351f)}</style>")).toBe(true);
+  expect(drawsOwnDiff('<p style="background: var(--diff-removed)">x</p>')).toBe(true);
+  expect(drawsOwnDiff('<pre class="k-diff" data-file="a.css">\n-a{color:var(--diff-added)}\n+b\n</pre>')).toBe(false);
+  const diff = readParts(join(__dirname, "../skills/desk-cards/parts")).find((p) => p.name === "diff")!;
+  expect(drawsOwnDiff(withParts('<pre class="k-diff"></pre>', [diff]).html)).toBe(false);
+  expect(diff.example).toContain("data-file");
+  expect(diff.example).toContain("data-old");
+  expect(() => new Function(diff.js)).not.toThrow();
 });
 it("puts self-improvement last unless its card or task was raised", () => {
   const s = mk();
