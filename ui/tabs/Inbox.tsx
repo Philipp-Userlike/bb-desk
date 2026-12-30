@@ -1,6 +1,6 @@
 // Inbox: the cards waiting for the user, one at a time, in their order (priority, then due date, then age). The user answers
-// with a tap, a sentence, the rows of a group, or the card's page; or asks a question right on the card (version A:
-// a small chat under it, the card keeps its buttons). Next skips without answering. "All" lists every card by
+// with a tap, a sentence, the rows of a group, or the card's page; or asks a question right on the card (the
+// conversation is one line under the card and opens over it; the card keeps its buttons). Next skips without answering. "All" lists every card by
 // title. The card the user is reading doesn't change: it is shown as it was when it came up. A card that is no longer
 // waiting (answered elsewhere, taken back) isn't held on screen: the next one shows.
 // Later (at the top left of every card, away from its answers and from Next) puts a card in "For later": not counted,
@@ -17,8 +17,9 @@ import { ANSWERED_PAGE, MAX_WRITTEN } from "../../src/limits.js";
 import { AlertBox, ErrorLine, TITLE, TooLong, ago, cn, dueInfo, isLong, when } from "../bits.js";
 import { TapError, dropAsk, errText, keepAsk, keptAsks, settleRequest, tapCall, useDeskRpc, useLive, useNav, withTimeout } from "../data.js";
 import { loc, locKey } from "../route.js";
-import { ChevronDown, ChevronRight, Clock, FileText, Inbox as InboxIcon, MessageCircle } from "lucide-react";
+import { ChevronDown, ChevronRight, ChevronUp, Clock, FileText, Inbox as InboxIcon, MessageCircle } from "lucide-react";
 import { DueSign, LaterSign, PrioFlag } from "../signs.js";
+import { plainLine } from "../knowledge/plain.js";
 import { PageFrame, type JsonValue, type Mark, type PageStore } from "../page/Page.js";
 import { CardFace } from "../card/CardFace.js";
 import { ScreenFrame, type ScreenAnswer } from "../card/ScreenFrame.js";
@@ -79,6 +80,8 @@ export function Inbox() {
   const scroller = useRef<HTMLDivElement>(null);
   /** Where the card's answer field sits: always on screen, above Next. */
   const [composerSlot, setComposerSlot] = useState<HTMLDivElement | null>(null);
+  /** Where the card's conversation sits: between the card and the status line. */
+  const [talkSlot, setTalkSlot] = useState<HTMLDivElement | null>(null);
   /** Whether the card goes on below what is on screen: then the answer bar casts a shadow and gets a brighter edge
    * (a sign that it scrolls). Nothing is drawn over the card, so no button looks dimmed or disabled. */
   const [more, setMore] = useState(false);
@@ -528,6 +531,7 @@ export function Inbox() {
   return (
     <div className="flex min-h-0 flex-1 flex-col" onWheel={nav.wide ? (e) => scrollBeside(e, scroller.current) : undefined}>
     <div className={cn("relative flex min-h-0 flex-1 flex-col", nav.wide && "mx-auto w-full max-w-2xl border-x")}>
+      <div className="relative flex min-h-0 flex-1 flex-col">
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {!cards ? (
           <div className="p-8 text-center text-sm text-muted-foreground">{live.error ? "" : "Loading…"}</div>
@@ -543,6 +547,7 @@ export function Inbox() {
             setText={setText}
             onAsking={(q) => setAsking(q === null ? null : { id: current.id, text: q })}
             composerSlot={composerSlot}
+            talkSlot={talkSlot}
             notice={errors[current.id] ? { text: errors[current.id]!, red: true } : (notices[current.id] ?? null)}
             onAnswer={(a, what) => submit(current, a, what)}
             initialRows={rowsOf(current.id) ?? current.kept?.rows}
@@ -568,6 +573,8 @@ export function Inbox() {
           />
         )}
 
+      </div>
+      <div ref={setTalkSlot} className="shrink-0" />
       </div>
       {/* Below the card, not above it: a failed read must not move the card the user is reading. */}
       {live.error ? (
@@ -826,7 +833,7 @@ function CardRow({ c, current, skipped, onPick }: { c: CardView; current: boolea
 // ------------------------------------------------------------------ one card
 type Answer = { kind: "option"; option: string } | { kind: "text"; text: string } | { kind: "dismiss"; reason?: string } | { kind: "items"; items: { label: string; answer: "yes" | "no" }[] };
 
-function CardScreen({ card, position, total, text, setText, onAsking, composerSlot, notice, onAnswer, initialRows, onRows, moving, onMove, onAnswered, onOpenPage, onMore, reload }: { card: CardView; position: number; total: number; text: string; setText: (v: string) => void; onAsking: (q: string | null) => void; composerSlot: HTMLElement | null; notice: { text: string; red: boolean } | null; onAnswer: (a: Answer, what: string) => boolean; initialRows?: Record<string, "yes" | "no">; onRows: (rows: Record<string, "yes" | "no">) => void; moving: boolean; onMove: () => void; onAnswered: (c: CardView, what: string) => void; onOpenPage: () => void; onMore: (more: boolean) => void; reload: () => Promise<void> }) {
+function CardScreen({ card, position, total, text, setText, onAsking, composerSlot, talkSlot, notice, onAnswer, initialRows, onRows, moving, onMove, onAnswered, onOpenPage, onMore, reload }: { card: CardView; position: number; total: number; text: string; setText: (v: string) => void; onAsking: (q: string | null) => void; composerSlot: HTMLElement | null; talkSlot: HTMLElement | null; notice: { text: string; red: boolean } | null; onAnswer: (a: Answer, what: string) => boolean; initialRows?: Record<string, "yes" | "no">; onRows: (rows: Record<string, "yes" | "no">) => void; moving: boolean; onMove: () => void; onAnswered: (c: CardView, what: string) => void; onOpenPage: () => void; onMore: (more: boolean) => void; reload: () => Promise<void> }) {
   const rpc = useDeskRpc();
   const nav = useNav();
   const [busy, setBusy] = useState<string | null>(null);
@@ -1037,7 +1044,8 @@ function CardScreen({ card, position, total, text, setText, onAsking, composerSl
   const itemSheet = openItem && card.items.some((i) => i.label === openItem) ? (
         <ItemSheet item={card.items.find((i) => i.label === openItem)!} index={card.items.findIndex((i) => i.label === openItem)} count={card.items.length} value={rows[openItem]} disabled={disabled} onMark={mark} pageLabel={card.hasPage ? (card.pageLabel ?? "The page behind this card") : null} onOpenPage={onOpenPage} onClose={() => setOpenItem(null)} />
       ) : null;
-  /** What happened with the user's taps, and their questions with their answers. */
+  const conversation = talkSlot && card.asks.length ? createPortal(<Conversation asks={card.asks} />, talkSlot) : null;
+  /** What happened with the user's taps. */
   const told = (
     <>
       {notice ? notice.red ? <ErrorLine>{notice.text}</ErrorLine> : <div role="status" className="rounded-lg bg-muted/60 px-3 py-2 text-sm text-muted-foreground">{notice.text}</div> : null}
@@ -1059,8 +1067,6 @@ function CardScreen({ card, position, total, text, setText, onAsking, composerSl
           ) : null}
         </ErrorLine>
       ) : null}
-
-      {card.asks.length ? <Asks asks={card.asks} /> : null}
     </>
   );
 
@@ -1078,10 +1084,11 @@ function CardScreen({ card, position, total, text, setText, onAsking, composerSl
       else answer({ kind: "text", text: a.text }, "text");
       return inFlight.current ? null : "Not sent.";
     };
-    const under = !!(card.unsure || left.options.length || left.items || left.drafts.length || left.page || notice || checking || error || note || card.asks.length);
+    const under = !!(card.unsure || left.options.length || left.items || left.drafts.length || left.page || notice || checking || error || note);
     return (
       <article className="flex h-full min-h-0 flex-col">
         {composerSlot ? createPortal(composer, composerSlot) : null}
+        {conversation}
         <div className="shrink-0 px-3 pt-1">{top}</div>
         <div className="min-h-0 flex-1">
           <ScreenFrame
@@ -1130,6 +1137,7 @@ function CardScreen({ card, position, total, text, setText, onAsking, composerSl
   return (
     <article className="flex flex-col gap-3 px-3 pb-6 pt-3">
       {composerSlot ? createPortal(composer, composerSlot) : null}
+      {conversation}
       {top}
       {plain ? <AlertBox className="rounded-lg border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200">{plain}</AlertBox> : null}
 
@@ -1318,42 +1326,73 @@ function Draft({ text, label, boxed }: { text: string; label: string; boxed?: bo
   );
 }
 
-// ------------------------------------------------------------------ the small chat under a card
-function Asks({ asks }: { asks: AskView[] }) {
+// ------------------------------------------------------------------ the conversation on a card
+/**
+ * The user's questions on a card, with their answers. One line under the card says how the newest stands; a tap opens
+ * the conversation over the card, and a tap on the line, back or Escape closes it again. The card itself keeps its
+ * size and place either way, and the row with Later and the task's name stays in view. It never opens by itself.
+ */
+function Conversation({ asks }: { asks: AskView[] }) {
   const nav = useNav();
   const threads = useSidebarThreads();
   const running = (id: string | null) => !!id && threads.threads.some((t) => t.id === id && ["active", "starting", "stopping"].includes(t.status));
+  const waiting = (a: AskView) => (a.status === "sending" ? "Sending…" : running(a.thread) ? "looking it up…" : a.delivery === "queued" ? "queued: its chat is busy and answers after" : `sent ${ago(a.at) === "just now" ? "just now" : `${ago(a.at)} ago`}, no answer yet`);
+  const open = nav.tab === "inbox" && nav.here.overlay === "conversation";
+  const answered = asks.filter((a) => a.status === "answered").length;
+  /** How many answers the user has had in front of them: more than that is a new one. */
+  const [read, setRead] = useState(() => asks.filter((a) => a.status === "answered" && a.seen).length);
+  useEffect(() => {
+    if (open) setRead(answered);
+  }, [open, answered]);
+  // Opened, or asked again: the newest question is at the top, its answer below it. An answer that arrives moves nothing.
+  const box = useRef<HTMLDivElement>(null);
+  const newest = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (open) box.current!.scrollTop = newest.current!.offsetTop - 12;
+  }, [open, asks.length]);
+  const last = asks[asks.length - 1]!;
+  const [label, tone, words] =
+    last.status === "failed"
+      ? ["Question didn't go out", "text-destructive", last.text]
+      : answered > read
+        ? ["New answer", "text-blue-600 dark:text-blue-400", plainLine(asks.filter((a) => a.status === "answered").pop()!.answer!)]
+        : [asks.length === 1 ? "Your question" : `${asks.length} questions`, "", last.status === "answered" ? last.text : waiting(last)];
   return (
-    <section className="flex flex-col gap-2 rounded-xl bg-muted/40 p-2.5" aria-label="Questions on this card">
-      {asks.map((a) => (
-        <div key={a.id} className="flex flex-col gap-1.5">
-          <div className="max-w-[85%] self-end rounded-2xl rounded-br-md bg-foreground/10 px-3 py-1.5 text-[15px]">{a.text}</div>
-          {a.status === "answered" && a.answer ? (
-            <div className="flex flex-col gap-1">
-              <Markdown content={a.answer} className="text-[15px] leading-relaxed" />
-              {a.thread ? (
+    <>
+      {open ? (
+        <div ref={box} id="card-conversation" role="region" aria-label="Questions on this card" className="absolute inset-x-0 bottom-11 z-10 flex max-h-[calc(100%-6rem)] flex-col gap-3 overflow-y-auto overscroll-contain rounded-t-2xl border-t border-foreground/30 bg-background px-3 py-3 shadow-[0_-10px_14px_-6px_rgba(0,0,0,0.35)]">
+          {asks.map((a) => (
+            <div key={a.id} ref={a === last ? newest : undefined} className="flex flex-col gap-1.5">
+              <div className="max-w-[85%] self-end whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-foreground/10 px-3 py-1.5 text-[15px]">{a.text}</div>
+              {a.status === "answered" && a.answer ? (
+                <Markdown content={a.answer} className="text-[15px] leading-relaxed" />
+              ) : a.status === "failed" ? (
+                <div className="text-sm text-destructive">Didn't go out: {a.error}</div>
+              ) : (
+                <div className="text-sm text-muted-foreground">{waiting(a)}</div>
+              )}
+              {a.thread && a.status !== "failed" && a.status !== "sending" ? (
                 <button type="button" className="min-h-8 self-start text-sm font-medium text-blue-600 hover:underline dark:text-blue-400" onClick={() => nav.openChat(a.thread!)}>
                   Open the full chat ›
                 </button>
               ) : null}
             </div>
-          ) : a.status === "failed" ? (
-            <div className="text-sm text-destructive">Didn't go out: {a.error}</div>
-          ) : a.status === "sending" ? (
-            <div className="text-sm text-muted-foreground">Sending…</div>
-          ) : (
-            <div className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
-              <span>{running(a.thread) ? "looking it up…" : a.delivery === "queued" ? "queued: its chat is busy and answers after" : `sent ${ago(a.at)} ago, no answer yet`}</span>
-              {a.thread ? (
-                <button type="button" className="min-h-8 text-sm text-blue-600 hover:underline dark:text-blue-400" onClick={() => nav.openChat(a.thread!)}>
-                  Open the chat ›
-                </button>
-              ) : null}
-            </div>
-          )}
+          ))}
         </div>
-      ))}
-    </section>
+      ) : null}
+      <button type="button" aria-expanded={open} aria-controls="card-conversation" className="relative z-10 flex h-11 w-full items-center gap-2 border-t bg-muted px-3 text-left text-sm hover:bg-accent" onMouseDown={(e) => e.preventDefault()} onClick={() => (open ? nav.closeOverlay() : nav.openOverlay("conversation"))}>
+        <MessageCircle className={cn("size-4 shrink-0 text-muted-foreground", !open && tone)} />
+        {open ? (
+          <span className="flex-1 font-semibold">Back to the card</span>
+        ) : (
+          <>
+            <span className={cn("shrink-0 font-semibold", tone)}>{label}</span>
+            <span className="min-w-0 flex-1 truncate text-muted-foreground">{words}</span>
+          </>
+        )}
+        {open ? <ChevronDown className="size-5 shrink-0" /> : <ChevronUp className="size-5 shrink-0" />}
+      </button>
+    </>
   );
 }
 

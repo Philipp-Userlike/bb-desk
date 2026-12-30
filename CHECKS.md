@@ -22,7 +22,8 @@ A release is reviewed against this file. `npm test` checks what code can check w
 ## Inbox
 12. One card at a time: priority, then due date, then age. "Later" cards of the task "Self-improvement" come last.
 13. The card on screen never changes or moves under the thumb. A card that is no longer waiting is never held on screen.
-14. A free text field is on every card and always on screen. "Ask" keeps the card; its reply shows under it.
+14. A free text field is on every card and always on screen. "Ask" keeps the card; its reply shows in the card's conversation.
+14a. The conversation takes one line under the card, saying how the newest question stands. A tap opens it over the card, and tapping the line again, back or Escape closes it. The card keeps its size, and the conversation never opens by itself.
 15. All answer buttons look the same: the app suggests no answer.
 16. Answering is one step and can't be sent twice. A refused send opens the card again and says why. An unconfirmed one says it may have arrived.
 17. "For later" is not an answer: no message goes out, the card stays open, and nothing reminds the user of it.

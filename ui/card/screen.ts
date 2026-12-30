@@ -8,6 +8,8 @@
 //   bb.answer(text), bb.decide({row: "yes"}), bb.openPage(), bb.save(v)/bb.saved/bb.ready() for scripts
 // What the user fills in (fields, marks) is kept while the card is open; a text field without a name is known by its id, else
 // its place on the card. Every answer needs the user's own tap.
+// .k-actions stays at the bottom of the screen; on a very low one (the phone's keyboard is open) it scrolls with the card,
+// because it would cover the text.
 export const SCREEN_CSS = `
 body{box-sizing:border-box;min-height:100vh;display:flex;flex-direction:column;padding:12px 14px 16px;font-size:15px;line-height:1.45;overflow-wrap:break-word}
 body>*{flex-shrink:0;min-width:0}
@@ -18,6 +20,7 @@ h1,h2,h3,p,ul,ol,dl,figure,blockquote{margin:0}
 .k-label{font-size:12px;font-weight:600;color:var(--muted-foreground)}
 .k-actions{position:sticky;bottom:0;z-index:5;margin:auto -14px 0;padding:10px 14px;background:var(--background);display:flex;flex-direction:column;gap:8px}
 .k-actions::before{content:"";position:absolute;left:0;right:0;bottom:100%;height:22px;background:linear-gradient(transparent,var(--background));pointer-events:none}
+@media (max-height:360px){.k-actions{position:static}.k-actions::before{content:none}}
 .k-actions.two{flex-direction:row}.k-actions.two>*{flex:1;text-align:center;justify-content:center}
 .k-gap{height:16px}
 button,.k-btn{font:inherit;color:inherit}
