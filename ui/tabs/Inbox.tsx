@@ -3,7 +3,9 @@
 // with a tap, the rows of a group, or the card's page; or writes on the card: one Send, a small chat under the card, which keeps
 // its buttons. Its agent decides from the words whether the card is done (then it leaves) or replies there. Until then the card
 // waits for the agent, not for the user: not counted, not in Next, under "Waiting for a reply" in the list. Next skips without answering. "All" lists every card by
-// title. The card the user is reading doesn't change: it is shown as it was when it came up. A card that is no longer
+// title. A card's title, context and answers never change. Its drawing can: when its agent redraws it, the new one takes the
+// place of the old, with what the user filled in, and the status line says so; while the user is typing in the card, the new one
+// waits until they are done (ui/card/ScreenFrame.tsx). A card that is no longer
 // waiting (answered elsewhere, taken back) isn't held on screen: the next one shows.
 // Later (at the top left of every card, away from its answers and from Next) puts a card in "For later": not counted,
 // not in Next, no message to anyone. The list is under the inbox in the sheet of all cards, one tap from the bottom
@@ -25,9 +27,9 @@ import { DueSign, LaterSign, PrioFlag } from "../signs.js";
 import { plainLine } from "../knowledge/plain.js";
 import { PageFrame, type JsonValue, type Mark, type PageStore } from "../page/Page.js";
 import { CardFace } from "../card/CardFace.js";
-import { ScreenFrame, type ScreenAnswer } from "../card/ScreenFrame.js";
+import { ScreenFrame, type ScreenAnswer, type Waiting } from "../card/ScreenFrame.js";
 import { gotStuck } from "../card/stuck.js";
-import { leftForDesk } from "../../src/screen";
+import { leftForDesk, stampOf } from "../../src/screen";
 import { draftIds, dropDraft, joined, readDraft, useDrafts, writeDraft } from "../drafts.js";
 
 type Kept = { text: string; rows: Record<string, "yes" | "no"> };
@@ -74,7 +76,9 @@ export function Inbox() {
   /** The sheet of all cards; "later": opened at the For later list. */
   const showAll = active && (here.overlay === "all" || here.overlay === "later");
   const [flash, setFlash] = useState<Flash | null>(null);
-  /** The card as it was when it came up (cards never change, but its asks and its presence in the list do). */
+  /** The agent redrew the card on screen, and the new drawing waits: the user is typing in the card, or wrote in a field the new one doesn't have. */
+  const [waiting, setWaiting] = useState<Waiting | null>(null);
+  /** The card on screen, also once it has left the list (what it says never changes; its drawing, its asks and its place do). */
   const shown = useRef<CardView | null>(null);
   /** Cards shown in this visit, to say when Next comes round to one again. */
   const seenIds = useRef(new Set<string>());
@@ -162,7 +166,7 @@ export function Inbox() {
   /** Where the card on screen last stood in the user's order, for "the next one" once it has left the list. */
   const lastIndex = useRef(0);
   if (liveCurrent && inbox && inbox.includes(liveCurrent)) lastIndex.current = inbox.indexOf(liveCurrent);
-  if (liveCurrent) shown.current = liveCurrent; // asks update live; the card itself never changes
+  if (liveCurrent) shown.current = liveCurrent; // its asks and its drawing update live; what it says never changes
   const current = currentId && shown.current?.id === currentId ? shown.current : null;
   const gone = !!current && !!cards && !liveCurrent; // answered or taken back elsewhere
   const readyElsewhere = queue.filter((c) => c.answerReady && c.id !== currentId);
@@ -463,7 +467,7 @@ export function Inbox() {
    * its request id) and sends it on; the status line says how it went. If Desk didn't take it (not sent, failed) the
    * card is back in the queue, marked and next, with the reason on it; the card on screen never changes.
    */
-  const submit = (card: CardView, a: Answer, what: string): boolean => {
+  const submit = (card: CardView, a: Answer, what: string, drawing?: string): boolean => {
     // The second tap of a double tap, landing on the card that just came up: ignored.
     if (performance.now() - shownAt.current < GUARD_MS) return false;
     // Known to be offline before the tap: nothing is sent, and the card stays where it is, saying so.
@@ -487,7 +491,7 @@ export function Inbox() {
     setMoved(null);
     setLast({ id: card.id, title, what, to: null, state: "sending", later: !!card.forLater, at: Date.now() });
     go(pickNext(card.id, false));
-    tapCall<CardView>(rpc, (requestId) => rpc.call("cardAnswer", { id: card.id, answer: a, requestId }), { ms: 40_000, what: "sending the answer", status: () => {}, requestId: own })
+    tapCall<CardView>(rpc, (requestId) => rpc.call("cardAnswer", { id: card.id, answer: a, requestId, ...(drawing ? { drawing } : {}) }), { ms: 40_000, what: "sending the answer", status: () => {}, requestId: own })
       .then((r) => {
         const to = r.answerTo ?? null;
         if (r.state === "answered") {
@@ -595,7 +599,14 @@ export function Inbox() {
             composerSlot={composerSlot}
             talkSlot={talkSlot}
             notice={errors[current.id] ? { text: errors[current.id]!, red: true } : (notices[current.id] ?? null)}
-            onAnswer={(a, what) => submit(current, a, what)}
+            onAnswer={(a, what, drawing) => submit(current, a, what, drawing)}
+            onWaiting={setWaiting}
+            onRedrawn={(moved) => {
+              // A tap meant for the drawing before doesn't answer this one.
+              shownAt.current = performance.now();
+              if (moved.length) setText(joined(moved.join("\n\n"), text));
+              say({ text: moved.length ? "The new version. What you wrote is in the field below." : "This card was just changed: the new version", tone: "info" });
+            }}
             initialRows={rowsOf(current.id) ?? current.kept?.rows}
             moving={moving}
             onMove={() => void move(current, !current.forLater)}
@@ -633,7 +644,7 @@ export function Inbox() {
       {orphan ? <Orphan key={orphan} draft={draftOf(orphan)!} onDrop={() => dropDraft(`card:${orphan}`)} /> : null}
       {/* One line of fixed height, always there: a short note, or how the user's last answer is going. Its text changes
           (being sent → reached / queued / came back) without moving anything. */}
-      <StatusLine flash={flash} last={last} chief={nav.chief} onChat={nav.openChat} moved={moved} onUndo={() => moved && void move(moved, false)} busy={moving} />
+      <StatusLine waiting={waiting} flash={flash} last={last} chief={nav.chief} onChat={nav.openChat} moved={moved} onUndo={() => moved && void move(moved, false)} busy={moving} />
       {/* One bar: All, the answer field, Next in one row while the user isn't typing; while the user types (or has text), the
           field takes the full width above All and Next. The field is always the same element (focus is kept), and
           All / Next keep focus in it on tap, so nothing jumps between the user's press and their release. */}
@@ -746,13 +757,22 @@ function Orphan({ draft, onDrop }: { draft: CardDraft; onDrop: () => void }) {
 }
 
 /** The fixed status line above the answer bar (one line, fixed height, cut with … ; nothing under it ever moves). */
-function StatusLine({ flash, last, chief, onChat, moved, onUndo, busy }: { flash: Flash | null; last: Outgoing | null; chief: string; onChat: (id: string) => void; moved: { title: string; at: number } | null; onUndo: () => void; busy: boolean }) {
+function StatusLine({ waiting, flash, last, chief, onChat, moved, onUndo, busy }: { waiting: Waiting | null; flash: Flash | null; last: Outgoing | null; chief: string; onChat: (id: string) => void; moved: { title: string; at: number } | null; onUndo: () => void; busy: boolean }) {
   const chat = (to: string | null) => (to === chief ? "the chief" : "its chat");
   let text = "";
   let tone = "text-muted-foreground";
   const next = last?.later ? "it's still in For later" : "card is next";
   // An answer that came back is said first: it is the news.
   const trouble = !!last && (last.state === "back" || last.state === "unsure") && last.at > (moved?.at ?? 0);
+  if (waiting && !trouble)
+    return (
+      <div className="flex h-6 shrink-0 items-center gap-2 px-3 text-xs font-medium text-blue-600 dark:text-blue-300" role="status" aria-live="polite">
+        <span className="min-w-0 truncate">{waiting.lost ? "The new version lacks a field you filled in" : "This card was changed meanwhile"}</span>
+        <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={waiting.show} className={LINE_BTN}>
+          Show it
+        </button>
+      </div>
+    );
   if (moved && !flash && !trouble)
     return (
       <div className="flex h-6 shrink-0 items-center gap-2 px-3 text-xs font-medium text-muted-foreground" role="status" aria-live="polite">
@@ -1088,7 +1108,7 @@ function PlaceSheet({ card, cards, onClose, onPlaced }: { card: CardView; cards:
 // ------------------------------------------------------------------ one card
 type Answer = { kind: "option"; option: string } | { kind: "text"; text: string } | { kind: "dismiss"; reason?: string } | { kind: "items"; items: { label: string; answer: "yes" | "no" }[] };
 
-function CardScreen({ card, position, total, text, setText, sending, onAsking, composerSlot, talkSlot, notice, onAnswer, initialRows, onRows, moving, onMove, onPlace, onAnswered, onOpenPage, onMore, reload }: { card: CardView; position: number; total: number; text: string; setText: (v: string) => void; sending: string | null; onAsking: (q: string | null) => void; composerSlot: HTMLElement | null; talkSlot: HTMLElement | null; notice: { text: string; red: boolean } | null; onAnswer: (a: Answer, what: string) => boolean; initialRows?: Record<string, "yes" | "no">; onRows: (rows: Record<string, "yes" | "no">) => void; moving: boolean; onMove: () => void; onPlace: () => void; onAnswered: (c: CardView, what: string) => void; onOpenPage: () => void; onMore: (more: boolean) => void; reload: () => Promise<void> }) {
+function CardScreen({ card, position, total, text, setText, sending, onAsking, composerSlot, talkSlot, notice, onAnswer, onWaiting, onRedrawn, initialRows, onRows, moving, onMove, onPlace, onAnswered, onOpenPage, onMore, reload }: { card: CardView; position: number; total: number; text: string; setText: (v: string) => void; sending: string | null; onAsking: (q: string | null) => void; composerSlot: HTMLElement | null; talkSlot: HTMLElement | null; notice: { text: string; red: boolean } | null; onAnswer: (a: Answer, what: string, drawing?: string) => boolean; onWaiting: (w: Waiting | null) => void; onRedrawn: (moved: string[]) => void; initialRows?: Record<string, "yes" | "no">; onRows: (rows: Record<string, "yes" | "no">) => void; moving: boolean; onMove: () => void; onPlace: () => void; onAnswered: (c: CardView, what: string) => void; onOpenPage: () => void; onMore: (more: boolean) => void; reload: () => Promise<void> }) {
   const rpc = useDeskRpc();
   const nav = useNav();
   const [busy, setBusy] = useState<string | null>(null);
@@ -1131,7 +1151,7 @@ function CardScreen({ card, position, total, text, setText, sending, onAsking, c
     if (inFlight.current || (long && (a.kind === "text" || a.kind === "dismiss"))) return;
     inFlight.current = true;
     // Not taken (a double tap's second tap, or offline before the tap): the card stays and can be answered.
-    if (!onAnswer(a, a.kind === "text" ? "Your answer" : a.kind === "items" ? "Your choices" : a.kind === "dismiss" ? "Dismissed" : `“${label}”`)) inFlight.current = false;
+    if (!onAnswer(a, a.kind === "text" ? "Your answer" : a.kind === "items" ? "Your choices" : a.kind === "dismiss" ? "Dismissed" : `“${label}”`, screen && plain === null ? stampOf(screen) : undefined)) inFlight.current = false;
   };
   /** What the user typed goes to the card's chat. Once Desk has it, it stands under the card, with how it is going (Asks). */
   const ask = async () => {
@@ -1246,11 +1266,20 @@ function CardScreen({ card, position, total, text, setText, sending, onAsking, c
     </div>
   );
 
-  // The card drawn by its agent: it has the whole space between Desk's line on top and the bar at the bottom. As it was
-  // when the card came up: a new drawing shows the next time the user comes to it.
-  const [screen] = useState(card.screen);
+  // The card drawn by its agent: it has the whole space between Desk's line on top and the bar at the bottom. This is
+  // the drawing on screen; ScreenFrame says when a new one has taken its place.
+  const [screen, setScreen] = useState(card.screen);
   const [plain, setPlain] = useState<string | null>(() => (screen && gotStuck(card.id, screen) ? "This card's own screen got stuck when it was opened last time, so here it is in plain form." : null));
   const [note, setNote] = useState<string | null>(null);
+  // Shown plainly, because it had no drawing yet or that one failed: a new one comes in its place, with the marks made here.
+  useEffect(() => {
+    if (!card.screen || card.screen === screen || openItem || (screen && !plain)) return;
+    if (!screen && Object.keys(rows).length) writeDraft(`screen:${card.id}`, { value: { own: null, rows, fields: {} } });
+    setScreen(card.screen);
+    setPlain(null);
+    setNote(null);
+    onRedrawn([]);
+  }, [card.screen, screen, plain, openItem]); // eslint-disable-line react-hooks/exhaustive-deps
   const why = useWhy();
   const top = (
     <div>
@@ -1377,7 +1406,13 @@ function CardScreen({ card, position, total, text, setText, sending, onAsking, c
         <div className="shrink-0 px-3 pt-1">{top}</div>
         <div className="min-h-0 flex-1">
           <ScreenFrame
-            html={screen}
+            html={card.screen ?? screen}
+            onWaiting={onWaiting}
+            onShown={(html, lost) => {
+              setScreen(html);
+              setNote(null);
+              onRedrawn(lost);
+            }}
             title={card.title}
             cardId={card.id}
             onAnswer={fromScreen}
