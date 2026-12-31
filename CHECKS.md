@@ -4,7 +4,7 @@ A release is reviewed against this file. `npm test` checks what code can check w
 
 ## What it is
 1. Desk keeps its own data in its own SQLite database. bb's threads stay bb's: Desk reads them and sends messages into them. It archives a chat only when the user taps it.
-2. Every card belongs to a task. Its question is written once and never changed; only its drawing, priority and place ("For later") can be. A card is never lost: without a task it is refused, with `--new-task` as the way out.
+2. Every card belongs to a task. Its question is written once and never changed; only its drawing, priority and place can be. A card is never lost: without a task it is refused, with `--new-task` as the way out.
 3. Every task has a priority, chosen when it is made. Due date and "comes back" are separate and optional.
 4. An answer goes to the card's chat, else the task's, else the chief. A chat counts as gone only on a definite answer from bb. A lookup that fails is shown and retried; it never reroutes.
 5. When a responsible chat is archived or deleted, the chief becomes responsible, and the log says so. Without a chief nobody is, and an answer that finds no chat is refused with the reason, not lost.
@@ -20,7 +20,11 @@ A release is reviewed against this file. `npm test` checks what code can check w
 11. Nothing that waits for the user holds a running turn.
 
 ## Inbox
-12. One card at a time: priority, then due date, then age. "Later" cards of the task "Self-improvement" come last.
+12. One card at a time, in a stored order. A new card stands where priority, then due date, then age put it among the others ("later" cards of the task "Self-improvement" last), so it is there at once and without a chief.
+12a. The chief hears of every new card with the whole order, and places it (`bb desk card place`); it hears again when a card's priority or its task's due date changed. Without a chief the agents may place cards themselves. If the chief can't be told, the user sees that and Desk tries again.
+12b. Every card says in one line why it stands where it does, on the card and in the list of all cards: the words of whoever put it there, or else its priority and due date, and that the chief hasn't placed it yet. The line has a fixed height, so nothing moves when it changes.
+12c. The user can move any card in the inbox, with a reason if they like. It stays there: no agent moves it, and no agent moves another card from one side of it to the other if that card was already open when the user made the move. Cards that come later can stand before it. The chief is told once per move, as an example, not as a rule.
+12d. A card that came to stand before the one on screen (it is new, or one of the two was moved) comes up with Next. Cards the user left out by opening a later one don't.
 13. The card on screen never changes or moves under the thumb. A card that is no longer waiting is never held on screen.
 14. A free text field is on every card and always on screen, with one Send. The words go to the card's chat; the card stays, with them and the reply under it. Its agent decides whether they settle it (`bb desk card done`); Desk never guesses that.
 14a. A card that waits only for its agent is not counted, not in Next and not lost: it is listed under "Waiting for a reply", and is back in the inbox with the reply, or with the reason why none comes (not sent, chat stopped, closed, silent, half an hour without a word). It can be answered with its buttons all the time.

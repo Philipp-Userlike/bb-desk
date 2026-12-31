@@ -4,6 +4,8 @@ export const MAX_WRITTEN = 200_000;
 export const MAX_TITLE = 200;
 export const MAX_TOPIC = 80;
 export const MAX_CLOSE_NOTE = 1000;
+/** Why a card stands where it does, as an agent says it: one line on a phone. */
+export const MAX_WHY = 80;
 /** Answered cards in one page of the list. */
 export const ANSWERED_PAGE = 30;
 /** Only against nonsense at the door: a refusal there has no words the user can read, so the real limits are checked behind it. */

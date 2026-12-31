@@ -78,6 +78,7 @@ bb desk card new   --title "…" --context "…" [--task task_… | --new-task "
                    [--fact "label|detail" …] [--decide "label|detail" …] [--draft "Button|exact text" …] [--priority now|soon|later] [--screen-file /abs/card.html] [--page-file /abs/page.html [--page-label "what it holds"]]
                    [--later] [--responsible thr_…|none]
 bb desk card set   card_… [--screen-file /abs/card.html] [--priority now|soon|later|task] [--later | --inbox]   # redraw or reorder an open card, or move it to "For later" and back
+bb desk card place card_… --before card_… | --after card_… | --first | --last --why "…"   # where it stands in the inbox, and why
 bb desk card parts [name]                            # the library of parts for drawn cards; with a name: its example
 bb desk card preview --screen-file /abs/card.html --out /abs/out.html [--light]   # as the user would see it, nothing is sent
 bb desk card done  card_… [ask_…]                    # what the user wrote on it settles it: it leaves the inbox, answered with those words
@@ -119,10 +120,21 @@ ids, file paths or reference codes on the card; ids for your own bookkeeping go 
   answers go to the task's responsible chat, else the chief (`bb desk setup`). The same happens by code when a
   responsible chat is archived later.
 - `--option`: buttons, at most 8, each at most 60 characters, not starting with `/` or `$`.
-- `--priority now|soon|later`: for this card alone; without it the card has its task's. The user's order: priority, then due
-  date, then age. `card new` answers with `order`: the place it got and where that priority came from. Cards of the task
+- `--priority now|soon|later`: for this card alone; without it the card has its task's. A new card stands where priority, then due
+  date, then age put it. `card new` answers with `order`: the place it got and where that priority came from. Cards of the task
   "Self-improvement" that are "later" come after everything else; one comes earlier when its card or that task was raised
-  on purpose. `card set card_… --priority …` changes it, `--priority task` gives it its task's again.
+  on purpose. `card set card_… --priority …` changes it, `--priority task` gives it its task's again; the card is then placed
+  anew, as it is when its task's priority or due date changes.
+- **The order of the inbox.** The user takes the cards from the top, and reads on each one why it stands there.
+  - The chief gets a message for every new card, with the whole order, and places it: `card place` with `--before`, `--after`,
+    `--first` or `--last`, and `--why`, one short line for the user (at most 80 characters, a phone shows about 50). It says what
+    puts the card before or after its neighbours: "The seller holds it only until tonight", not "important". From another
+    chat the command is refused (code `chief_only`): that chat says with `--priority` how urgent its card is.
+  - While no chief is set, no one is told, and any chat may place cards.
+  - The user can move a card too, with a reason if they like. It stays where they put it: `card place` is refused for it, and for
+    moving another card past it, if that card was already open when the user moved theirs. A card that comes later may stand before it. The chief gets a
+    message about the move, as an example of what comes first for the user.
+  - `card list` has the order, with `place` (`by`: `user`, a chat, or null while nobody has placed it; `why`).
 - `--screen-file`: the whole card drawn in HTML (at most 300 KB without its pictures; pictures by absolute path or web
   address, 8 MB each, 40 MB together). Title, context, options and rows are still given: they are what the user can
   answer, and the plain card if the drawing fails. A button in it whose text no option or row has is refused.

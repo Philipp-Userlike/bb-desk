@@ -14,6 +14,8 @@ export type CardView = {
   topic: string | null;
   priority: TaskRow["priority"];
   due: string | null;
+  /** Why it stands where it does: who put it there ("user", a chat; null: only its priority, due date and age), in which words, since when. ownPriority: the priority is the card's own, not its task's. */
+  place: { by: string | null; why: string | null; at: number; ownPriority: boolean };
   title: string;
   /** What it is about and why it is in front of the user now (shown first), or null for an older card. */
   context: string | null;
@@ -164,6 +166,7 @@ export function cardView(store: Store, c: Card, task?: TaskRow): CardView {
     topic: store.topicOf(t),
     priority: c.priority ?? t.priority,
     due: t.due,
+    place: { by: c.place_by, why: c.place_why, at: c.place_at, ownPriority: c.priority !== null },
     title: c.title,
     context: c.context ?? null,
     body: c.body,

@@ -1,4 +1,5 @@
-// Inbox: the cards waiting for the user, one at a time, in their order (priority, then due date, then age). The user answers
+// Inbox: the cards waiting for the user, one at a time, in their order (the chief places new ones, the user can move any:
+// the line under a card's header says why it stands where it does and opens the list to move it in). The user answers
 // with a tap, the rows of a group, or the card's page; or writes on the card: one Send, a small chat under the card, which keeps
 // its buttons. Its agent decides from the words whether the card is done (then it leaves) or replies there. Until then the card
 // waits for the agent, not for the user: not counted, not in Next, under "Waiting for a reply" in the list. Next skips without answering. "All" lists every card by
@@ -15,10 +16,11 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal } from "react-dom";
 import type { AnsweredView, AskView, CardFull, CardView, InboxView } from "../../src/views";
 import { ANSWERED_PAGE, MAX_WRITTEN } from "../../src/limits.js";
+import { whyHere } from "../../src/place.js";
 import { AlertBox, ErrorLine, TITLE, TooLong, ago, cn, dueInfo, isLong, when } from "../bits.js";
 import { TapError, dropAsk, errText, keepAsk, keptAsks, settleRequest, tapCall, useDeskRpc, useLive, useNav, withTimeout } from "../data.js";
 import { loc, locKey } from "../route.js";
-import { ArrowUp, ChevronDown, ChevronRight, ChevronUp, Clock, FileText, Hourglass, Inbox as InboxIcon, MessageCircle } from "lucide-react";
+import { ArrowUp, ArrowUpDown, ChevronDown, ChevronRight, ChevronUp, Clock, FileText, Hourglass, Inbox as InboxIcon, MessageCircle } from "lucide-react";
 import { DueSign, LaterSign, PrioFlag } from "../signs.js";
 import { plainLine } from "../knowledge/plain.js";
 import { PageFrame, type JsonValue, type Mark, type PageStore } from "../page/Page.js";
@@ -76,6 +78,8 @@ export function Inbox() {
   const shown = useRef<CardView | null>(null);
   /** Cards shown in this visit, to say when Next comes round to one again. */
   const seenIds = useRef(new Set<string>());
+  /** Cards that stood before one the user went to: left out by them, so Next goes on from there. */
+  const passed = useRef(new Set<string>());
   // The text the user is typing and the user's ✓/✕ marks are kept per card on this device (ui/drafts.ts): a release, a reload or a
   // closed app doesn't take them.
   useDrafts();
@@ -289,12 +293,15 @@ export function Inbox() {
       if (ready) return ready.id;
       const fresh = rest.filter((c) => !nowSkipped.includes(c.id));
       if (fresh.length) {
-        // The next one after this card in the user's order (priority, due, age; not the queue, where skipped cards sit at
-        // the end), wrapping round. (Was: after answering a card the user had skipped, it went back to card 1.)
+        // The next one after this card in the order of the inbox (not the queue, where skipped cards sit at the end),
+        // wrapping round. (Was: after answering a card the user had skipped, it went back to card 1.)
         const order = inbox ?? queue;
         const i = order.findIndex((c) => c.id === from);
         // Already gone from the list (answered, or the reply came late): the one now in its place.
         const k = Math.min(lastIndex.current, order.length);
+        // A card that came to stand before this one while it was on screen (new, or one of them was moved) comes first.
+        const ahead = order.slice(0, i >= 0 ? i : k).find((c) => !seenIds.current.has(c.id) && !passed.current.has(c.id) && fresh.some((f) => f.id === c.id));
+        if (ahead) return ahead.id;
         const after = i >= 0 ? [...order.slice(i + 1), ...order.slice(0, i)] : [...order.slice(k), ...order.slice(0, k)];
         return (after.find((c) => fresh.some((f) => f.id === c.id)) ?? fresh[0]!).id;
       }
@@ -409,6 +416,14 @@ export function Inbox() {
       if (alive.current) setMoving(false);
     }
   };
+  /** The card being moved to another place (?o=place-<card>), and whether that was opened from the list of all cards. */
+  const placing = active && here.overlay?.startsWith("place-") ? inbox?.find((c) => c.id === here.overlay!.slice(6)) : undefined;
+  const placeFromList = useRef(false);
+  const openPlace = (id: string, fromList: boolean) => {
+    placeFromList.current = fromList;
+    nav.openOverlay(`place-${id}`);
+  };
+  const closePlace = () => (placeFromList.current ? nav.openOverlay("all") : nav.closeOverlay());
   /** Taken back with Undo: shown again once the inbox is read. */
   const backTo = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -423,10 +438,10 @@ export function Inbox() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [live.data]);
   // A card that left the inbox (answered elsewhere, taken back) makes room for the next one, before anything is drawn,
-  // also while the user is in another tab. Two things wait: the list of all cards is open over it (it would close), and its
+  // also while the user is in another tab. Two things wait: a list is open over it (all cards, or moving one; it would close), and its
   // page, when the user answered from there themselves (it says so there).
   const sentFromPage = useRef(new Set<string>());
-  const leaving = gone && !showAll && !(pageFor === currentId && sentFromPage.current.has(pageFor!));
+  const leaving = gone && !showAll && !placing && !(pageFor === currentId && sentFromPage.current.has(pageFor!));
   useLayoutEffect(() => {
     if (!leaving) return;
     // The user had written on it: its agent settled it with that, or took it back. Said in the status line, with its chat.
@@ -526,10 +541,14 @@ export function Inbox() {
   }, [last]);
 
 
-  /** Where it stands in the user's order (priority, due, age): fixed for a card, whatever was skipped. */
+  /** Where it stands in the order of the inbox: fixed for a card, whatever was skipped. */
   // "card N of M" as it was when the card came up: like the rest of the card, it doesn't change under the user.
   const frozen = useRef<{ id: string; position: number; total: number } | null>(null);
-  if (current && inbox && frozen.current?.id !== current.id) frozen.current = { id: current.id, position: inbox.findIndex((c) => c.id === current.id) + 1, total: queue.length };
+  if (current && inbox && frozen.current?.id !== current.id) {
+    const at = inbox.findIndex((c) => c.id === current.id);
+    frozen.current = { id: current.id, position: at + 1, total: queue.length };
+    for (const c of inbox.slice(0, Math.max(at, 0))) passed.current.add(c.id);
+  }
   const position = current && frozen.current?.id === current.id ? frozen.current.position : 0;
   const total = queue.length;
   const text = !current ? "" : (draftOf(current.id)?.text ?? current.kept?.text ?? "");
@@ -580,6 +599,7 @@ export function Inbox() {
             initialRows={rowsOf(current.id) ?? current.kept?.rows}
             moving={moving}
             onMove={() => void move(current, !current.forLater)}
+            onPlace={() => openPlace(current.id, false)}
             onRows={(r) => {
               if (JSON.stringify(r) !== JSON.stringify(rowsOf(current.id) ?? current.kept?.rows ?? {})) writeDraft(`rows:${current.id}`, r);
             }}
@@ -658,7 +678,8 @@ export function Inbox() {
       </div>
       {showAll ? (
         <AllCards
-          cards={queue}
+          cards={inbox ?? []}
+          onPlace={(id) => openPlace(id, true)}
           replies={live.data?.replies ?? []}
           asked={asked}
           later={later}
@@ -670,6 +691,20 @@ export function Inbox() {
             go(id);
           }}
           onClose={() => nav.closeOverlay()}
+        />
+      ) : null}
+      {placing ? (
+        <PlaceSheet
+          key={placing.id}
+          card={placing}
+          cards={inbox!}
+          onClose={closePlace}
+          onPlaced={async (at) => {
+            await live.reload();
+            if (frozen.current?.id === placing.id) frozen.current.position = at;
+            say({ text: `Now ${at} of ${inbox!.length}: “${placing.title}”`, tone: "ok" });
+            closePlace();
+          }}
         />
       ) : null}
     </div>
@@ -939,12 +974,15 @@ function LaterList({ cards, current, onPick }: { cards: CardView[]; current: str
   );
 }
 
-/** One card in a list, by title. */
-function CardRow({ c, current, skipped, onPick }: { c: CardView; current: boolean; skipped?: boolean; onPick: (id: string) => void }) {
+/** One card in a list, by title. In the inbox also its number, why it stands there, and ⇅ to put it elsewhere. */
+function CardRow({ c, n, onPlace, current, skipped, onPick }: { c: CardView; n?: number; onPlace?: () => void; current: boolean; skipped?: boolean; onPick: (id: string) => void }) {
+  const why = useWhy();
   return (
-    <li>
-      <button type="button" className={cn("flex min-h-14 w-full flex-col gap-0.5 px-4 py-2 text-left hover:bg-accent", current && "bg-accent/60")} onClick={() => onPick(c.id)}>
+    <li className={cn("flex", current && "bg-accent/60")}>
+      {n ? <span className="w-8 shrink-0 pt-2 text-right text-[15px] tabular-nums text-muted-foreground">{n}</span> : null}
+      <button type="button" className={cn("flex min-h-14 min-w-0 flex-1 flex-col gap-0.5 py-2 text-left hover:bg-accent", n ? "pl-2.5" : "px-4")} onClick={() => onPick(c.id)}>
         <span className="line-clamp-2 text-[15px] font-medium">{c.title}</span>
+        {n ? <span className="line-clamp-2 text-xs text-foreground/80">{why(c)}</span> : null}
         <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
           <span className="truncate">{c.taskTitle}</span>
           {current ? <span className="shrink-0">· you are here</span> : null}
@@ -954,14 +992,103 @@ function CardRow({ c, current, skipped, onPick }: { c: CardView; current: boolea
           {c.priority === "now" && !c.forLater ? <PrioFlag p="now" className="size-3.5" /> : null}
         </span>
       </button>
+      {onPlace ? (
+        <button type="button" className="flex w-12 shrink-0 items-center justify-center text-muted-foreground hover:bg-accent" onClick={onPlace} aria-label={`Move “${c.title}”`}>
+          <ArrowUpDown className="size-4" />
+        </button>
+      ) : null}
     </li>
+  );
+}
+
+/** Why a card stands where it does, in one line. */
+function useWhy() {
+  const nav = useNav();
+  return (c: CardView) => whyHere(c, nav.chiefKnown ? !!nav.chief : null);
+}
+
+/**
+ * Putting a card somewhere else: the inbox in its order with this card marked; a tap on a place puts it there, and it is
+ * saved with one button, so the chief hears of one move and not of each step. A reason can go along.
+ */
+function PlaceSheet({ card, cards, onClose, onPlaced }: { card: CardView; cards: CardView[]; onClose: () => void; onPlaced: (at: number) => Promise<void> }) {
+  const rpc = useDeskRpc();
+  const nav = useNav();
+  const why = useWhy();
+  // As it was when it was opened: a card that comes or goes meanwhile moves nothing under the thumb.
+  const [list] = useState(cards);
+  const from = list.findIndex((c) => c.id === card.id);
+  const [to, setTo] = useState(from);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const others = list.filter((c) => c.id !== card.id);
+  const order = [...others.slice(0, to), card, ...others.slice(to)];
+  const mine = useRef<HTMLLIElement>(null);
+  useLayoutEffect(() => {
+    mine.current!.scrollIntoView({ block: "center" });
+  }, []);
+  const by = card.place.by;
+  /** The card it goes in front of: the next one that is still open. */
+  const before = others.slice(to).find((c) => cards.some((x) => x.id === c.id));
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await withTimeout(rpc.call("cardPlace", { id: card.id, before: before?.id ?? null, ...(reason.trim() ? { why: reason.trim() } : {}) }), 20_000, "moving the card");
+      await onPlaced(to + 1);
+    } catch (e) {
+      setError(errText(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="absolute inset-0 z-20 flex flex-col bg-background" role="dialog" aria-label="Move this card">
+      <div className="flex shrink-0 items-start border-b py-2 pl-4 pr-1">
+        <div className="min-w-0 flex-1">
+          <h2 className="text-[17px] font-semibold">
+            Place {from + 1} of {list.length}
+          </h2>
+          <p className="max-h-24 overflow-y-auto break-words text-sm">{why(card)}</p>
+          {by ? (
+            <p className="text-xs text-muted-foreground">
+              {by === "user" ? "You" : by === nav.chief ? "The chief" : "An agent"}, {when(card.place.at)}
+            </p>
+          ) : null}
+        </div>
+        <button type="button" className="min-h-10 min-w-10 rounded-full text-lg hover:bg-accent" onClick={onClose} aria-label="Close">
+          ✕
+        </button>
+      </div>
+      <p className="shrink-0 border-b px-4 py-2 text-xs text-muted-foreground">Tap the place where this card should stand.</p>
+      <ol className="min-h-0 flex-1 divide-y overflow-y-auto">
+        {order.map((c, i) => (
+          <li key={c.id} ref={c.id === card.id ? mine : undefined}>
+            <button type="button" disabled={busy} aria-current={c.id === card.id || undefined} className={cn("flex min-h-12 w-full items-center gap-2.5 py-1.5 pr-4 text-left text-[15px] leading-snug", c.id === card.id ? "bg-blue-600 font-semibold text-white" : "hover:bg-accent")} onClick={() => setTo(i)}>
+              <span className="w-8 shrink-0 text-right tabular-nums opacity-70">{i + 1}</span>
+              <span className="line-clamp-2 min-w-0">{c.title}</span>
+            </button>
+          </li>
+        ))}
+      </ol>
+      <div className="flex shrink-0 flex-col gap-2 border-t bg-card px-3 py-2">
+        {error ? <ErrorLine>It wasn't moved: {error}</ErrorLine> : null}
+        {to !== from ? (
+          <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={1} placeholder="Why? (optional)" aria-label="Why it belongs there (optional)" className="block min-h-10 w-full resize-none rounded-[20px] border bg-background px-3 py-[9px] text-[15px] leading-5 outline-none placeholder:text-muted-foreground focus:border-foreground/40" />
+        ) : null}
+        <TooLong text={reason} max={MAX_WRITTEN} />
+        <button type="button" disabled={busy || to === from || isLong(reason, MAX_WRITTEN)} className={cn("min-h-11 w-full", ANSWER_BTN)} onClick={() => void save()}>
+          {busy ? "Moving…" : to === from ? "Not moved yet" : `Put it at ${to + 1}`}
+        </button>
+      </div>
+    </div>
   );
 }
 
 // ------------------------------------------------------------------ one card
 type Answer = { kind: "option"; option: string } | { kind: "text"; text: string } | { kind: "dismiss"; reason?: string } | { kind: "items"; items: { label: string; answer: "yes" | "no" }[] };
 
-function CardScreen({ card, position, total, text, setText, sending, onAsking, composerSlot, talkSlot, notice, onAnswer, initialRows, onRows, moving, onMove, onAnswered, onOpenPage, onMore, reload }: { card: CardView; position: number; total: number; text: string; setText: (v: string) => void; sending: string | null; onAsking: (q: string | null) => void; composerSlot: HTMLElement | null; talkSlot: HTMLElement | null; notice: { text: string; red: boolean } | null; onAnswer: (a: Answer, what: string) => boolean; initialRows?: Record<string, "yes" | "no">; onRows: (rows: Record<string, "yes" | "no">) => void; moving: boolean; onMove: () => void; onAnswered: (c: CardView, what: string) => void; onOpenPage: () => void; onMore: (more: boolean) => void; reload: () => Promise<void> }) {
+function CardScreen({ card, position, total, text, setText, sending, onAsking, composerSlot, talkSlot, notice, onAnswer, initialRows, onRows, moving, onMove, onPlace, onAnswered, onOpenPage, onMore, reload }: { card: CardView; position: number; total: number; text: string; setText: (v: string) => void; sending: string | null; onAsking: (q: string | null) => void; composerSlot: HTMLElement | null; talkSlot: HTMLElement | null; notice: { text: string; red: boolean } | null; onAnswer: (a: Answer, what: string) => boolean; initialRows?: Record<string, "yes" | "no">; onRows: (rows: Record<string, "yes" | "no">) => void; moving: boolean; onMove: () => void; onPlace: () => void; onAnswered: (c: CardView, what: string) => void; onOpenPage: () => void; onMore: (more: boolean) => void; reload: () => Promise<void> }) {
   const rpc = useDeskRpc();
   const nav = useNav();
   const [busy, setBusy] = useState<string | null>(null);
@@ -1124,7 +1251,9 @@ function CardScreen({ card, position, total, text, setText, sending, onAsking, c
   const [screen] = useState(card.screen);
   const [plain, setPlain] = useState<string | null>(() => (screen && gotStuck(card.id, screen) ? "This card's own screen got stuck when it was opened last time, so here it is in plain form." : null));
   const [note, setNote] = useState<string | null>(null);
+  const why = useWhy();
   const top = (
+    <div>
     <header className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
         {/* First in the line: far from the card's answers, from Dismiss (the line's end) and from Next. */}
         {card.unsure ? card.forLater ? <LaterSign /> : null : (
@@ -1152,6 +1281,15 @@ function CardScreen({ card, position, total, text, setText, sending, onAsking, c
           ) : null}
         </span>
       </header>
+      {/* One line of fixed height: the chief may place the card while it is on screen, and nothing may move then. */}
+      {card.forLater || card.withAgent ? null : (
+        <button type="button" className="flex h-8 w-full min-w-0 items-center gap-1.5 text-left text-xs text-muted-foreground hover:text-foreground" onMouseDown={(e) => e.preventDefault()} onClick={onPlace} title="Why it stands here; move it">
+          <ArrowUpDown className="size-3.5 shrink-0" />
+          <span className="min-w-0 truncate">{why(card)}</span>
+          <ChevronRight className="size-3.5 shrink-0" />
+        </button>
+      )}
+    </div>
   );
   const itemRows = card.items.length ? (
         <>
@@ -1592,7 +1730,7 @@ function Asks({ asks, busy, disabled, onAgain }: { asks: AskView[]; busy: string
 }
 
 // ------------------------------------------------------------------ All
-function AllCards({ cards, replies, asked, later, atLater, current, skipped, onPick, onClose }: { cards: CardView[]; replies: AnsweredView[]; asked: CardView[]; later: CardView[]; atLater: boolean; current: string | null; skipped: string[]; onPick: (id: string) => void; onClose: () => void }) {
+function AllCards({ cards, onPlace, replies, asked, later, atLater, current, skipped, onPick, onClose }: { cards: CardView[]; onPlace: (id: string) => void; replies: AnsweredView[]; asked: CardView[]; later: CardView[]; atLater: boolean; current: string | null; skipped: string[]; onPick: (id: string) => void; onClose: () => void }) {
   const laterRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (atLater) laterRef.current?.scrollIntoView({ block: "start" });
@@ -1610,8 +1748,8 @@ function AllCards({ cards, replies, asked, later, atLater, current, skipped, onP
         <NewReplies replies={replies} />
         {cards.length ? (
           <ul className="divide-y">
-            {cards.map((c) => (
-              <CardRow key={c.id} c={c} current={c.id === current} skipped={skipped.includes(c.id)} onPick={onPick} />
+            {cards.map((c, i) => (
+              <CardRow key={c.id} c={c} n={i + 1} onPlace={() => onPlace(c.id)} current={c.id === current} skipped={skipped.includes(c.id)} onPick={onPick} />
             ))}
           </ul>
         ) : (

@@ -4,8 +4,9 @@ import { PluginCliError, cliCommand, defineCli, type PluginCliContext } from "@g
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { previewDocument } from "./preview.js";
 import { dirname, isAbsolute } from "node:path";
-import { Conflict, Invalid, NotFound, PRIORITIES, OWNERS, MAX_PAGE_BYTES, MAX_FACE_BYTES, MAX_RAW_BYTES, type Store, type TaskInput, type TaskRow, type Card } from "./store.js";
+import { Conflict, Invalid, NotFound, PRIORITIES, OWNERS, MAX_PAGE_BYTES, MAX_FACE_BYTES, MAX_RAW_BYTES, type Spot, type Store, type TaskInput, type TaskRow, type Card } from "./store.js";
 import type { Desk } from "./desk.js";
+import { MAX_WHY } from "./limits.js";
 import { importPlan, runImport } from "./import.js";
 import { Improve, LEVELS } from "./improve.js";
 import { Runs } from "./runs.js";
@@ -144,6 +145,7 @@ export const cardView = (c: Card) => ({
   responsible: c.responsible,
   source: c.source,
   state: c.state,
+  place: { by: c.place_by, why: c.place_why },
   ...(c.later_at !== null && (c.state === "open" || c.state === "sending") ? { forLater: { since: new Date(c.later_at).toISOString(), by: c.later_by === "user" ? "user" : (c.later_by ?? "agent") } } : {}),
   createdAt: new Date(c.created_at).toISOString(),
   ...(c.answered_at ? { answer: c.answer, answeredAt: new Date(c.answered_at).toISOString(), answerWentTo: c.answer_to } : {}),
@@ -418,6 +420,8 @@ export function deskCli(desk: Desk, oldChats: () => Promise<unknown>, library: (
               return made;
             })();
             desk["bb"].changed();
+            if (ctx.threadId && ctx.threadId === desk.chief) store.placeTold(c.id, c.place_at); // the chief made this card itself and gets its place in this command's output
+            desk.tellPlacesSoon();
             if (options.item?.length) note = [note, "--item draws ✓/✕ on every row: right if the user answers each one (its name is now --decide), wrong for facts the user only reads (--fact, no buttons). If these are facts, close this card and write it again with --fact."].filter(Boolean).join(" ");
             if (!c.context) note = [note, "This card has no --context: it starts straight with the title. Every card should begin its story there: what this is, what happens today and why that is a problem; to add it, close this card (bb desk card close) and write it again with --context."].filter(Boolean).join(" ");
             if (left.length) note = [note, ...left].filter(Boolean).join(" ");
@@ -427,7 +431,10 @@ export function deskCli(desk: Desk, oldChats: () => Promise<unknown>, library: (
             const place = store.inbox().findIndex((x) => x.id === c.id) + 1;
             const size = store.inbox().length;
             const order = c.priority ? `“${c.priority}”, set on this card` : `“${t.priority}”, from its task “${t.title}”`;
-            return out({ ok: true, ...(note ? { note } : {}), order: `Place ${place} of ${size} in the user's inbox. Its priority is ${order}. Is that how soon the user should see it, compared with the rest? If not: bb desk card set ${c.id} --priority now|soon|later (this card) or bb desk task set ${t.id} --priority … (all of its cards).`, card: cardView(c), inboxPosition: place, inboxSize: size });
+            const next = desk.chief && ctx.threadId !== desk.chief
+              ? `The chief is told of it and places it among the others. If the priority is wrong: bb desk card set ${c.id} --priority now|soon|later (this card) or bb desk task set ${t.id} --priority … (all of its cards).`
+              : `Is that where the user should come to it, compared with the rest (bb desk card list)? Put it where it belongs and say why: bb desk card place ${c.id} --before card_… | --after card_… | --first | --last --why "…".`;
+            return out({ ok: true, ...(note ? { note } : {}), order: `Place ${place} of ${size} in the user's inbox${desk.chief && ctx.threadId !== desk.chief ? " for now" : ""}. That comes from its priority: ${order}. ${next}`, card: cardView(c), inboxPosition: place, inboxSize: size });
           });
         },
       }),
@@ -449,8 +456,34 @@ export function deskCli(desk: Desk, oldChats: () => Promise<unknown>, library: (
             const notes = screen ? screenNotes(screen.html, c0) : [];
             let c = store.setCard(c0.id, { ...(options["screen-file"] !== undefined ? { screen: screen?.html ?? null, screenDir: screen?.dir } : {}), ...(options.priority ? { priority: options.priority === "task" ? null : options.priority } : {}) }, by(ctx));
             if (options.later || options.inbox) c = store.setLater(c0.id, !!options.later, by(ctx));
+            if (options.priority && c.place_by === "user") notes.push("The user put this card where it stands, so its place didn't change.");
             desk["bb"].changed();
+            desk.tellPlacesSoon();
             return out({ ok: true, ...(notes.length ? { note: notes.join(" ") } : {}), ...(screen ? { parts: screen.used } : {}), card: cardView(c), ...(c.later_at === null ? { inboxPosition: store.inbox().findIndex((x) => x.id === c.id) + 1, inboxSize: store.inbox().length } : {}) });
+          });
+        },
+      }),
+      "card place": cliCommand({
+        summary: "Put an open card where it belongs among those waiting in the user's inbox, and say why. The chief does this for every new card; without a chief, the chat that made it.",
+        description: "The order the cards come in is the order the user works in. What you say with --why stands on the card and in the list of all cards. A card the user has moved stays where they put it. You also can't move a card past it if that card was already open when the user made the move.",
+        positionals: [{ name: "card", description: "card_…", required: true }],
+        options: {
+          before: { type: "string", description: "card_… it should come right before" },
+          after: { type: "string", description: "card_… it should come right after" },
+          first: { type: "boolean", description: "Before all others" },
+          last: { type: "boolean", description: "After all others" },
+          why: { type: "string", required: true, description: `Why it stands there, for the user: one short line (at most ${MAX_WHY} characters; a phone shows about 50), e.g. "The seller holds it only until tonight"` },
+        },
+        constraints: [{ kind: "at-most-one", options: ["before", "after", "first", "last"] }],
+        async run({ options, positionals }, ctx) {
+          return guard(() => {
+            if (desk.chief && ctx.threadId && ctx.threadId !== desk.chief)
+              throw new PluginCliError("The chief puts the cards in order, so nothing was changed.", { code: "chief_only", hint: `Say how urgent your card is with bb desk card set ${positionals.card} --priority now|soon|later: the chief is told and places it anew.` });
+            const spot: Spot | null = options.before ? { before: options.before } : options.after ? { after: options.after } : options.first ? "first" : options.last ? "last" : null;
+            if (!spot) throw new PluginCliError("Say where: --before card_…, --after card_…, --first or --last.", { code: "invalid" });
+            const c = store.placeCard(positionals.card, spot, options.why, by(ctx));
+            desk["bb"].changed();
+            return out({ ok: true, card: c.id, title: c.title, why: c.place_why, inboxPosition: store.inbox().findIndex((x) => x.id === c.id) + 1, inboxSize: store.inbox().length });
           });
         },
       }),
