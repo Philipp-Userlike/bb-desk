@@ -28,6 +28,8 @@ export const rpcContract = defineRpcContract({
     input: z.object({ id: cardId, later: z.boolean(), kept: z.object({ text: z.string().max(DOOR), rows: z.record(z.string().max(200), z.enum(["yes", "no"])) }).strict().optional() }).strict(),
     output: z.any(),
   },
+  /** The user puts a card somewhere else in their inbox: before another one, or last (null). `why`: their reason, if they give one. */
+  cardPlace: { input: z.object({ id: cardId, before: cardId.nullable(), why: z.string().max(DOOR).optional() }).strict(), output: z.any() },
   /** One card in full: with its page HTML and what its page sent or saved. */
   card: { input: z.object({ id: cardId, light: z.boolean().optional() }).strict(), output: z.any() },
   /** One picture of a card's screen or page, as a data: address (the frame it shows in can't load anything from bb itself). */

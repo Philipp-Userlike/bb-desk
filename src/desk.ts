@@ -5,7 +5,7 @@
 import { apartFor, type Apart } from "./apart.js";
 import type { Pick } from "./chat-model.js";
 import { Conflict, Invalid, MAX_TITLE, NotFound, Store, type Actor, type AskRow, type Card, type ItemAnswer, type Stuck, type TaskRow, text } from "./store.js";
-import { MAX_WRITTEN } from "./limits.js";
+import { MAX_WHY, MAX_WRITTEN } from "./limits.js";
 
 export type ThreadInfo = {
   id: string;
@@ -251,6 +251,59 @@ export class Desk {
         this.store.problem(`notify:${n.id}`, `Your answer to “${card.title}” is recorded, but its chat hasn't been told yet`, `${e instanceof Error ? e.message : String(e)}\nDesk tries again every minute.`);
       }
     }
+  }
+
+  // -------------------------------------------------------------- where a card stands in the inbox
+  private telling = false;
+  /**
+   * The chief hears of every card nobody has placed yet, and of every card the user moved. Called right
+   * after a card is made or moved, and every minute, to catch cards made in other ways and messages that failed. Without a
+   * chief, cards stay ordered by priority, due date and age.
+   */
+  async tellPlaces() {
+    if (this.telling) return;
+    if (!this.chief) return this.store.resolve("places");
+    this.telling = true;
+    try {
+      if (!(await this.usable(this.chief))) return; // told once it is back; that it is gone is a problem of its own
+      for (;;) {
+        const inbox = this.store.inbox();
+        const untold = inbox.filter((c) => c.place_told === null);
+        const moved = untold.find((c) => c.place_by === "user");
+        const batch = moved ? [moved] : untold;
+        if (!batch.length) {
+          this.store.resolve("places");
+          break;
+        }
+        const told = () => batch.forEach((c) => this.store.placeTold(c.id, c.place_at));
+        try {
+          await this.bb.send(this.chief, moved ? movedNote(moved, inbox) : newNote(batch, inbox));
+        } catch (e) {
+          if (e instanceof Unsure) told(); // it may have arrived: not sent a second time, and said below
+          throw e;
+        }
+        told();
+        this.store.resolve("places-unsure");
+      }
+    } catch (e) {
+      const m = e instanceof Error ? e.message : String(e);
+      if (e instanceof Unsure) this.store.problem("places-unsure", "The chief may not know about new cards to put in order", `${m}\nThey stand by their priority. The list of all cards says which ones it hasn't placed.`);
+      else this.store.problem("places", "The chief couldn't be told about cards to put in order", `${m}\nNew cards stand by their priority until then. Desk tries again every minute.`);
+      this.bb.changed();
+    } finally {
+      this.telling = false;
+    }
+  }
+  /** Runs tellPlaces in the background, so the command or tap that caused it returns at once. */
+  tellPlacesSoon() {
+    const p = this.tellPlaces().finally(() => this.inFlight.delete(p));
+    this.inFlight.add(p);
+  }
+  userPlaces(cardId: string, before: string | null, why: string | null): Card {
+    const c = this.store.placeCard(cardId, before ? { before } : "last", why, "user");
+    this.bb.changed();
+    this.tellPlacesSoon();
+    return c;
   }
 
   // -------------------------------------------------------------- what the user writes on a card
@@ -743,6 +796,34 @@ const askNote = (card: Card, ask: AskRow, task: TaskRow, again: boolean) =>
     ask.text,
     `Written on your card ${q(card.title)} in task ${q(task.title)}${task.state === "open" ? "" : ", which is closed"}. The card is still open; you judge from these words whether it is done. A question or a remark: just reply. Your reply to this message is shown under the card, which stays open with its buttons. The words settle the card (a decision, an answer to what it asks, or they want it gone): first run \`bb desk card done ${card.id} ${ask.id}\`, which takes it out of their inbox. If that is refused, it says why: then don't act on these words alone. If it worked, carry out what they decided and reply in a line or two. Both (they also ask something), or not sure: reply and leave the card open.${again ? " (Sent again, because no reply came the first time: what you already did on it, don't do again.)" : ""} (${card.id}, ${ask.id}, ${task.id})`,
   );
+
+type Listed = Card & { task: TaskRow };
+/** New cards, as the chief gets them: with the whole order, so it can place them without asking for it. */
+const newNote = (news: Listed[], inbox: Listed[]) => {
+  const open = (c: Listed) => news.includes(c) || !c.place_by;
+  const about = (c: Listed) =>
+    [
+      `${open(c) ? "TO PLACE " : ""}${q(c.title)} (${c.id})`,
+      `task ${q(c.task.title)}`,
+      `${c.priority ?? c.task.priority}${c.task.due ? `, due ${c.task.due}` : ""}`,
+      ...(c.place_by === "user" ? ["the user put it here"] : []),
+      ...(c.place_why ? [c.place_why] : []),
+    ].join(" · ") + (open(c) && c.context ? `\n   ${c.context.replace(/\s+/g, " ")}` : "");
+  return `[Desk] To be placed in the user's inbox: ${news.map((c) => q(c.title)).join(", ")} (new, or with another priority or due date than before). As the chief you decide where they stand among the cards that wait: the user takes them from the top, so what matters most to them comes first and small things come late.
+
+The inbox now (the ones to place stand where priority, due date and age put them):
+${inbox.map((c, i) => `${i + 1}. ${about(c)}`).join("\n")}
+
+For each one marked TO PLACE: \`bb desk card place card_… --before card_… | --after card_… | --first | --last --why "…"\`, also when it already stands right. The why is one short line the user reads on the card, at most ${MAX_WHY} characters, the point in the first 50: what puts it before or after its neighbours, not its priority again. What decides it is often only in the card's text: \`bb desk card list\` has them all. A card the user moved stays where it is, and you can't move a card past it if that card was already open when the user made the move. This is between Desk and you: write nothing to the user about it.`;
+};
+
+/** The user moved a card: said to the chief, so it places the next ones better. */
+const movedNote = (c: Listed, inbox: Listed[]) => {
+  const i = inbox.indexOf(c);
+  const beside = [inbox[i - 1] ? `after ${q(inbox[i - 1]!.title)}` : "", inbox[i + 1] ? `before ${q(inbox[i + 1]!.title)}` : ""].filter(Boolean).join(" and ");
+  const what = `The user moved the card ${q(c.title)} (task ${q(c.task.title)}) in their inbox from place ${c.place_from} to ${i + 1} of ${inbox.length}${beside ? `, now ${beside}` : ""}. ${c.place_why ? "The words above are their reason." : "They gave no reason."} It stays there. Use it as one example of what comes first for them when you place the next cards, not as a rule. Nothing else is asked: write nothing to the user about it. (${c.id})`;
+  return c.place_why ? deskNote(c.place_why, what) : `[Desk] ${what}`;
+};
 
 /** bb didn't say whether a message arrived (no answer in time, the connection broke): it may have. */
 export class Unsure extends Error {}

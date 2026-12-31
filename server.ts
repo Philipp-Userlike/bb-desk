@@ -430,6 +430,7 @@ export default async function plugin(bb: BbPluginApi) {
       changed();
       return cardView(store, c);
     }),
+    cardPlace: ({ id, before, why }) => plain(() => cardView(store, desk.userPlaces(id, before, why ?? null))),
     cardsAnswered: ({ before }) => store.answeredCards(before, ANSWERED_PAGE).map((c) => answeredView(c, store.asks(c.id))),
     card: ({ id, light }) => plain(() => cardFull(store, store.mustCard(id), light)),
     cardImage: ({ id, key }) => plain(() => {
@@ -671,6 +672,7 @@ export default async function plugin(bb: BbPluginApi) {
       desk.cutOffHandOvers();
       store.pruneRequests(7 * 24 * 3600_000);
       await desk.deliverNotifies();
+      await desk.tellPlaces();
       await desk.collectAnswers();
       await reconcileChats();
       await checkAgentConfig();

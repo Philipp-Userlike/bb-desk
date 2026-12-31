@@ -5,7 +5,7 @@
 import { ImageError, takeImages, type TakenImage } from "./images.js";
 import type BetterSqlite3 from "better-sqlite3";
 import { randomBytes } from "node:crypto";
-import { MAX_CLOSE_NOTE, MAX_TITLE, MAX_WRITTEN } from "./limits.js";
+import { MAX_CLOSE_NOTE, MAX_TITLE, MAX_WHY, MAX_WRITTEN } from "./limits.js";
 
 export type Db = BetterSqlite3.Database;
 export type Migrate = (db: Db, statements: string[]) => void;
@@ -329,6 +329,14 @@ export const MIGRATIONS: string[] = [
   // settled a card (`bb desk card done`).
   `ALTER TABLE asks ADD COLUMN stuck TEXT`,
   `ALTER TABLE cards ADD COLUMN settled_by TEXT`,
+  // Where an open card stands among all open ones (1 = first): by priority, due date and age when it is new, then where
+  // the chief or the user put it. place_from: where the user took it from. place_told: when the chief heard of it.
+  `ALTER TABLE cards ADD COLUMN place INTEGER`,
+  `ALTER TABLE cards ADD COLUMN place_by TEXT`,
+  `ALTER TABLE cards ADD COLUMN place_why TEXT`,
+  `ALTER TABLE cards ADD COLUMN place_at INTEGER`,
+  `ALTER TABLE cards ADD COLUMN place_from INTEGER`,
+  `ALTER TABLE cards ADD COLUMN place_told INTEGER`,
 ];
 
 /** A plain migrator with bb.storage.migrate's semantics, for tests and tools that open the db directly. */
@@ -533,7 +541,19 @@ export type CardRow = {
   job_run: string | null;
   /** The message of the user's (ask_…) that settled it, when its agent said so. */
   settled_by: string | null;
+  /** Where it stands among the open cards (1 = first). */
+  place: number;
+  /** Who put it there: "user", a chat, or null while it stands where its priority, due date and age put it. */
+  place_by: string | null;
+  place_why: string | null;
+  place_at: number;
+  /** Its place in the inbox before the user moved it. */
+  place_from: number | null;
+  /** When the chief heard of its place; null: not yet. */
+  place_told: number | null;
 };
+/** Where to put a card: beside another open one, or at an end. */
+export type Spot = { before: string } | { after: string } | "first" | "last";
 /**
  * Why no reply came: its chat stopped with an error (a usage limit, say), was archived or deleted, ended without a word,
  * never got the message, or simply takes long. Not final: it is looked at again every minute, and a reply clears it.
@@ -647,6 +667,12 @@ export class Store {
   ) {
     migrate(db, MIGRATIONS);
     db.pragma("foreign_keys = ON");
+    // Cards made before the order was stored get their first place here, by priority, due date and age (see rule()).
+    const open = this.openCards();
+    if (open.some((c) => c.place === null)) {
+      this.setOrder(open.sort(this.rule()));
+      db.prepare(`UPDATE cards SET place_at = created_at WHERE place_at IS NULL AND state IN ('open','sending')`).run();
+    }
   }
 
   // -------------------------------------------------------------- log and problems
@@ -919,6 +945,8 @@ export class Store {
         if (changed.includes(k))
           for (const c of this.db.prepare(`SELECT id FROM cards WHERE task_id = ? AND source = ? AND state = 'open'`).all(cur.id, source) as { id: string }[])
             this.closeCard(c.id, k === "due" ? "the due date changed" : "the comes-back day changed", "desk");
+      if (changed.includes("due")) this.placeAnew((c) => c.task_id === cur.id);
+      else if (changed.includes("priority")) this.placeAnew((c) => c.task_id === cur.id && !c.priority);
       return { task: after, changed };
     })();
   }
@@ -1224,10 +1252,107 @@ export class Store {
       job_run: input.jobRun ?? null,
     };
     const cols = Object.keys(row) as (keyof typeof row)[];
-    this.db.prepare(`INSERT INTO cards (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`).run(...cols.map((c) => row[c]));
-    this.keepImages(row.id, images);
-    this.log("card", `Card${input.later ? " (for later)" : ""}: “${title}”`, by, { task: t.id, card: row.id });
+    this.db.transaction(() => {
+      this.db.prepare(`INSERT INTO cards (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`).run(...cols.map((c) => row[c]));
+      this.placeByRule(row.id);
+      this.keepImages(row.id, images);
+      this.log("card", `Card${input.later ? " (for later)" : ""}: “${title}”`, by, { task: t.id, card: row.id });
+    })();
     return this.card(row.id)!;
+  }
+
+  // -------------------------------------------------------------- where a card stands
+  /** Every open card in its order, wherever it is (inbox, waiting for a reply, For later): one that comes back has kept its place. */
+  private openCards(): (Card & { task: TaskRow })[] {
+    return (this.db.prepare(`SELECT * FROM cards WHERE state IN ('open','sending') ORDER BY place, created_at`).all() as CardRow[]).map(toCard).map((c) => ({ ...c, task: this.task(c.task_id)! }));
+  }
+  private setOrder(order: { id: string }[]) {
+    const put = this.db.prepare(`UPDATE cards SET place = ? WHERE id = ?`);
+    order.forEach((c, i) => put.run(i + 1, c.id));
+  }
+  /** The order without anybody's judgment: priority (now, soon, later), then due date (none last), then oldest first. */
+  private rule() {
+    // Self-improvement comes after everything else, unless the card or its
+    // task was given a higher priority than later.
+    const improve = (this.db.prepare(`SELECT value FROM improve_settings WHERE key = 'task'`).get() as { value: string | null } | undefined)?.value ?? null;
+    type C = Card & { task: TaskRow };
+    const rank = (c: C) => {
+      const p = c.priority ?? c.task.priority;
+      return p === "later" && !c.priority && c.task_id === improve ? 99 : PRIORITY_RANK[p]!;
+    };
+    return (a: C, b: C) => {
+      const p = rank(a) - rank(b);
+      if (p) return p;
+      const ad = a.task.due ? dueMoment(a.task.due) : Infinity;
+      const bd = b.task.due ? dueMoment(b.task.due) : Infinity;
+      if (ad !== bd) return ad < bd ? -1 : 1;
+      return (a.arrived_at ?? a.created_at) - (b.arrived_at ?? b.created_at) || a.id.localeCompare(b.id);
+    };
+  }
+  /**
+   * A card the user has placed that `c` would jump over when going from `from` to `to` (indexes in `others`, the order
+   * without `c`), if `c` was already open when the user placed it. Only the user may change the order of those two.
+   */
+  private passes(c: Card, others: Card[], from: number, to: number): Card | undefined {
+    return others.slice(Math.min(from, to), Math.max(from, to)).find((o) => o.place_by === "user" && c.created_at < o.place_at);
+  }
+  /** Puts a card where the rule wants it. The others may no longer be in the rule's order, so it takes the place where the
+   *  fewest of them are on the wrong side of it. Nobody has judged that place, so the chief hears of the card (again). */
+  private placeByRule(id: string) {
+    const rule = this.rule();
+    const all = this.openCards();
+    const c = all.find((x) => x.id === id)!;
+    const others = all.filter((x) => x.id !== id);
+    const from = c.place === null ? null : all.indexOf(c);
+    const wrong = (at: number) => others.filter((o, i) => (i < at ? rule(o, c) > 0 : rule(o, c) < 0)).length;
+    // Among equally good places a new card takes the last, behind what was moved; one that has a place keeps it.
+    let best = from ?? others.length;
+    for (let at = others.length; at >= 0; at--) if (wrong(at) < wrong(best) && (from === null || !this.passes(c, others, from, at))) best = at;
+    others.splice(best, 0, c);
+    this.setOrder(others);
+    this.db.prepare(`UPDATE cards SET place_by = NULL, place_why = NULL, place_from = NULL, place_told = NULL, place_at = ? WHERE id = ?`).run(this.now(), id);
+  }
+  /** Their priority or due date changed: they are placed anew, except where the user put them. */
+  private placeAnew(which: (c: Card) => boolean) {
+    for (const c of this.openCards()) if (c.place_by !== "user" && which(c)) this.placeByRule(c.id);
+  }
+  /** The chief or the user puts a card somewhere, with why. Where the user put one, only the user moves it. */
+  placeCard(id: string, spot: Spot, why: string | null, by: Actor): Card {
+    const c = this.mustCard(id);
+    if (c.state !== "open") throw new Conflict(`Card ${c.id} is no longer open (${c.state}).`);
+    const said = text(why, "Why it stands there", by === "user" ? MAX_WRITTEN : MAX_WHY);
+    if (by !== "user" && !said) throw new Invalid("Say in one short line why it stands there (--why): the user reads it on the card.");
+    if (by !== "user" && c.place_by === "user") throw new Conflict(`The user put “${c.title}” where it stands, so it stays there.`);
+    const all = this.openCards();
+    const from = all.findIndex((x) => x.id === c.id);
+    const others = all.filter((x) => x.id !== c.id);
+    let to = spot === "first" ? 0 : others.length;
+    if (typeof spot === "object") {
+      const beside = "before" in spot ? spot.before : spot.after;
+      const at = others.findIndex((x) => x.id === beside);
+      if (at < 0) throw new Conflict(beside === c.id ? "A card can't stand beside itself." : `The card it should stand beside (${beside}) is no longer open.`);
+      to = "before" in spot ? at : at + 1;
+    }
+    const passed = by === "user" ? undefined : this.passes(c, others, from, to);
+    if (passed) {
+      const side = from <= others.findIndex((o) => o.id === passed.id) ? "before" : "after";
+      throw new Conflict(`“${c.title}” has to stay ${side} “${passed.title}” (${passed.id}): the user put that one where it is while both were open. Any place ${side} it is fine.`);
+    }
+    const place = () => this.inbox().findIndex((x) => x.id === c.id) + 1;
+    this.db.transaction(() => {
+      const was = place();
+      others.splice(to, 0, all[from]!);
+      this.setOrder(others);
+      this.db
+        .prepare(`UPDATE cards SET place_by = ?, place_why = ?, place_at = ?, place_from = ?, place_told = ? WHERE id = ?`)
+        .run(by, said, this.now(), by === "user" ? was : null, by === "user" ? null : this.now(), c.id);
+      this.log("card", `“${c.title}”: place ${was} → ${place()} in the inbox${said ? ` (${said})` : ""}`, by, { task: c.task_id, card: c.id });
+    })();
+    return this.card(c.id)!;
+  }
+  /** The chief knows where the card stands. Not if it was moved since (`at`: its place_at when the chief was told). */
+  placeTold(id: string, at: number) {
+    this.db.prepare(`UPDATE cards SET place_told = ? WHERE id = ? AND place_at = ?`).run(this.now(), id, at);
   }
 
   private keepImages(cardId: string, images: TakenImage[]) {
@@ -1251,6 +1376,7 @@ export class Store {
       if (f.priority !== undefined) {
         const p = f.priority ? priorityOf(f.priority) : null;
         this.db.prepare(`UPDATE cards SET priority = ? WHERE id = ?`).run(p, c.id);
+        if (p !== c.priority) this.placeAnew((x) => x.id === c.id);
         this.log("card", `“${c.title}”: priority ${p ?? "as its task"}`, by, { task: c.task_id, card: c.id });
       }
     })();
@@ -1379,26 +1505,11 @@ export class Store {
     return rows.map((c) => ({ ...c, task: this.task(c.task_id)! }));
   }
 
-  /** The open cards waiting for the user in the inbox (not those in For later or waiting for a reply), in the user's order: priority (now, soon, later), then due date (none last), then oldest first. */
+  /** The open cards waiting for the user in the inbox (not those in For later or waiting for a reply), in their order. */
   inbox(): (Card & { task: TaskRow })[] {
     // A card being sent is out of the inbox; it comes back if the send fails (open) or bb doesn't confirm (unsure).
-    const rows = (this.db.prepare(`SELECT c.* FROM cards c WHERE c.later_at IS NULL AND (c.state = 'open' OR (c.state = 'sending' AND c.unsure_at IS NOT NULL)) AND NOT ${WITH_AGENT}`).all() as CardRow[]).map(toCard);
-    const withTask = rows.map((c) => ({ ...c, task: this.task(c.task_id)! }));
-    // Self-improvement comes after everything else, unless the card or its
-    // task was given a higher priority than later.
-    const improve = (this.db.prepare(`SELECT value FROM improve_settings WHERE key = 'task'`).get() as { value: string | null } | undefined)?.value ?? null;
-    const rank = (c: Card & { task: TaskRow }) => {
-      const p = c.priority ?? c.task.priority;
-      return p === "later" && !c.priority && c.task_id === improve ? 99 : (PRIORITY_RANK[p] ?? 1);
-    };
-    return withTask.sort((a, b) => {
-      const p = rank(a) - rank(b);
-      if (p) return p;
-      const ad = a.task.due ? dueMoment(a.task.due) : Infinity;
-      const bd = b.task.due ? dueMoment(b.task.due) : Infinity;
-      if (ad !== bd) return ad < bd ? -1 : 1;
-      return (a.arrived_at ?? a.created_at) - (b.arrived_at ?? b.created_at) || a.id.localeCompare(b.id);
-    });
+    const rows = (this.db.prepare(`SELECT c.* FROM cards c WHERE c.later_at IS NULL AND (c.state = 'open' OR (c.state = 'sending' AND c.unsure_at IS NOT NULL)) AND NOT ${WITH_AGENT} ORDER BY c.place`).all() as CardRow[]).map(toCard);
+    return rows.map((c) => ({ ...c, task: this.task(c.task_id)! }));
   }
 
   // -------------------------------------------------------------- what the user writes on a card, and the replies
