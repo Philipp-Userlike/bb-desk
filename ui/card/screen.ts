@@ -10,8 +10,7 @@
 // its place on the card. Every answer needs the user's own tap.
 // When the agent changes the card while it is open (ScreenFrame.tsx), the new drawing gets what was filled in, how far the
 // user had scrolled and what they had unfolded (<details>). A field they left empty or as it was takes the new drawing's text.
-// .k-actions stays at the bottom of the screen; on a very low one (the phone's keyboard is open) it scrolls with the card,
-// because it would cover the text.
+// .k-actions ends the card and scrolls with it: it never covers the text. On a card shorter than the screen it lies at the bottom.
 export const SCREEN_CSS = `
 body{box-sizing:border-box;min-height:100vh;display:flex;flex-direction:column;padding:12px 14px 16px;font-size:15px;line-height:1.45;overflow-wrap:break-word}
 body>*{flex-shrink:0;min-width:0}
@@ -20,9 +19,7 @@ h1,h2,h3,p,ul,ol,dl,figure,blockquote{margin:0}
 .k-context{border-left:2px solid color-mix(in srgb,var(--muted-foreground) 45%,transparent);padding-left:11px;font-size:14px;line-height:1.4;color:var(--muted-foreground)}
 .k-h1{font-size:21px;font-weight:700;line-height:1.25;letter-spacing:-.01em;margin:12px 0 0}
 .k-label{font-size:12px;font-weight:600;color:var(--muted-foreground)}
-.k-actions{position:sticky;bottom:0;z-index:5;margin:auto -14px 0;padding:10px 14px;background:var(--background);display:flex;flex-direction:column;gap:8px}
-.k-actions::before{content:"";position:absolute;left:0;right:0;bottom:100%;height:22px;background:linear-gradient(transparent,var(--background));pointer-events:none}
-@media (max-height:360px){.k-actions{position:static}.k-actions::before{content:none}}
+.k-actions{margin:auto 0 0;padding:18px 0 14px;display:flex;flex-direction:column;gap:8px}
 .k-actions.two{flex-direction:row}.k-actions.two>*{flex:1;text-align:center;justify-content:center}
 .k-gap{height:16px}
 button,.k-btn{font:inherit;color:inherit}

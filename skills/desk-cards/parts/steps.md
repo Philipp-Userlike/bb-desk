@@ -5,10 +5,10 @@ Something the user does step by step (values to read off, buttons to press on a 
 ```html
 <form data-answer-fields>
   <ol class="k-steps">
-    <li><h3>Pump speed</h3>
-      <div class="k-steps-path">Service > Pump > Speed</div>
-      <p>Two steps from 1 to 5.</p>
-      <input name="pump" data-label="Pump speed" inputmode="numeric" placeholder="e.g. 3">
+    <li><h3>Paper size</h3>
+      <div class="k-steps-path">Menu > Tray 2 > Paper</div>
+      <p>It stands in the second line.</p>
+      <input name="paper" data-label="Paper size" placeholder="e.g. A4">
     </li>
   </ol>
   <div class="k-actions"><button class="k-btn">Send what I wrote</button></div>

@@ -1,4 +1,4 @@
-// The user's words: "when I click on that, I just stay there with the footer". While Desk is full screen (the user hasn't
+// While Desk is full screen (the user hasn't
 // chosen bb's normal view with the footer's bb menu item),
 // bb's own navigation to a chat (a parent link, an @thread link in a message, anything that opens bb's chat page) is
 // turned into Desk's Chat tab with that chat, replacing the entry, so Desk and its footer stay.

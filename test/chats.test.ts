@@ -15,7 +15,7 @@ describe("the user's own words", () => {
   ])("takes what the user said to the voice app, without its marks: %s", (_n, t) => expect(m(t)).toEqual({ who: "user", text: "Can you check the printer again?" }));
   it("other brackets the user wrote stay", () => expect(m("[voice app: call] [request: a1] Put [milk] and [call: later] on it").text).toBe("Put [milk] and [call: later] on it"));
   it("a short reply counts as writing but not as what the chat is about", () => expect(m("Yes")).toEqual({ who: "user", text: null }));
-  it("takes the user's answer typed on a card, without Desk's context", () => expect(m("Use the original for both\n\n---\n[Desk] Answer to your card “X” in task “Y”.", { originPluginId: "desk" }).text).toBe("Use the original for both"));
+  it("takes the user's answer typed on a card, without Desk's context", () => expect(m("The blue one for the hallway\n\n---\n[Desk] Answer to your card “X” in task “Y”.", { originPluginId: "desk" }).text).toBe("The blue one for the hallway"));
   it.each([
     ["a tap", "Build it\n\n---\n[Desk] Tapped on your card “X”.", { originPluginId: "desk" }],
     ["rows", "A: no\n\n---\n[Desk] Rows marked on your card “X”.", { originPluginId: "desk" }],
