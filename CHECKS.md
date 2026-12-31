@@ -40,6 +40,7 @@ A release is reviewed against this file. `npm test` checks what code can check w
 ## Drawn cards and pages
 19. They run in a sandboxed frame without access to bb or Desk, except the bridge (answer, save) after a tap.
 20. A drawn card never fails blank: empty, broken or frozen, it says so and the plain card is there instead.
+20a. The answer buttons of a drawn card scroll with it and never cover its text. When the card goes on below the screen, the edge at the bottom shows it.
 21. Whatever the drawing doesn't offer (an option, a row, the page) Desk shows under it. A button naming an answer the card doesn't have is refused when the card is written.
 22. Pictures are stored with the card and load in space reserved for them. One that can't be read is refused by name.
 23. A card keeps its own copy of the parts it uses: changing a part never changes a card.

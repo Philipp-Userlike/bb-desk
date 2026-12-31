@@ -44,7 +44,7 @@ The parts below are a start: use what fits, change it, or draw your own.
 
 - bb's colours as variables (`--foreground`, `--muted-foreground`, `--border`, `--card`, `--background`, `--brand`, `--success`, `--warning`, `--destructive`, `--chart-1` … `--chart-6`) and fonts, dark or light as the user has it.
 - Photos and pictures: `<img src="/abs/photo.jpg">` (a file on this server; up to 8 MB each, 40 MB a card) or a web address. They are stored with the card and load one by one. The same on a page (`--page-file`).
-- Classes: `k-context` (what it is about, first), `k-h1` (the title), `k-label`, `k-gap`, `k-actions` (the answers, always in view at the bottom; `two` puts two side by side), and the older ones in the desk skill (`k-photo`, `k-gallery`, `k-finds`, `k-facts`, `k-compare`, `k-tag` …).
+- Classes: `k-context` (what it is about, first), `k-h1` (the title), `k-label`, `k-gap`, `k-actions` (the answers, at the end of the card, they scroll with it; `two` puts two side by side), and the older ones in the desk skill (`k-photo`, `k-gallery`, `k-finds`, `k-facts`, `k-compare`, `k-tag` …).
 - Links open outside Desk.
 
 ## The parts
