@@ -1698,9 +1698,11 @@ function Asks({ asks, busy, disabled, onAgain }: { asks: AskView[]; busy: string
             <div className="max-w-[85%] self-end whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-foreground/10 px-3 py-1.5 text-[15px]">{a.text}</div>
             {a.status === "answered" ? (
               a.answer ? (
-                <div className="flex flex-col items-start gap-1">
+                // The Markdown takes the panel's width, never its content's: bb sizes a wide table by the box around it, so a box
+                // sized by the table makes both change on every frame.
+                <div className="flex flex-col gap-1">
                   <Markdown content={a.answer} className="text-[15px] leading-relaxed" />
-                  {a.id === lastId ? chatBtn(a.thread) : null}
+                  {a.id === lastId ? <div>{chatBtn(a.thread)}</div> : null}
                 </div>
               ) : null
             ) : wrong ? (
